@@ -2029,19 +2029,93 @@
   }
 
   // ==========================================================================
-  // 핵심 실행: 계획 짜기 / 지침 다듬기
+  // 핵심 실행: 계획 짜기 / 지침 다듬기 / 턴 종료 시 계획 폐기 & 호출 세대 관리
   // ==========================================================================
+
+  function chatAnchorSig(chat) {
+    const raw = (chat && Array.isArray(chat.message)) ? chat.message : [];
+    const valid = raw.filter((m) => m && m.disabled !== true && !m.isComment);
+    const turns = countTurns(chat);
+    const last = valid.length ? valid[valid.length - 1] : null;
+    const lastRole = last ? String(last.role || '') : '';
+    const lastId = (last && last.chatId != null) ? String(last.chatId) : '';
+    const lastHash = last ? hashStr(String(last.data || '')) : '0';
+    return valid.length + '|' + turns + '|' + lastRole + '|' + lastId + '|' + lastHash;
+  }
+
+  async function readRoomChat(env) {
+    if (!env) return null;
+    try {
+      if (Number.isInteger(env.charIdx) && Number.isInteger(env.chatIdx) && env.charIdx >= 0 && env.chatIdx >= 0) {
+        const ch = await api.getChatFromIndex(env.charIdx, env.chatIdx);
+        if (ch) return ch;
+      }
+    } catch (e) { /* 폴백 */ }
+    try {
+      const cur = await readCurrentChat();
+      if (cur && cur.chat) return cur.chat;
+    } catch (e) { /* 무시 */ }
+    return null;
+  }
+
+  function cancelPendingPlanGen(room) {
+    state.planGenSeq = (state.planGenSeq | 0) + 1;
+    if (room) {
+      delete state.planGenByRoom[room];
+    } else {
+      state.planGenByRoom = {};
+    }
+    if (state.planBusy && (!room || state.planBusyRoom === room)) {
+      state.planBusy = false;
+      state.planBusyRoom = null;
+    }
+  }
+
+  // 다음 턴 아웃풋이 나왔거나 이미 소비된 계획이 다음 턴으로 넘어갔을 때 즉시 폐기 (수동 입력란 텍스트 초안만 보존)
+  async function discardConsumedPlan(room, opts) {
+    if (!room) return;
+    const o = opts || {};
+    const prev = (state.env && state.env.room === room && state.planData) ? state.planData : await loadPlan(room);
+    const cleared = emptyPlanData(prev ? prev.customText : '');
+    await savePlan(room, cleared, { skipActive: !!o.skipActive });
+    delete state.autoReadyRooms[room];
+    if (state.env && state.env.room === room) {
+      state.planData = cleared;
+      state.planExpandedId = '';
+      if (state.surface === 'popover' && !o.silent) render();
+    }
+    if (!o.skipBtn) {
+      try { await mountOutputButton(true); } catch (e) { /* 무시 */ }
+    }
+  }
 
   async function runPlanGeneration(opts) {
     const o = opts || {};
     const auto = !!o.auto;
-    if (state.planBusy) return false;
     const env = o.env || state.env || await resolveEnv();
     if (!env) {
       if (!auto) { state.planErr = '카드/채팅방을 먼저 열어 주세요.'; render(); }
       return false;
     }
     const room = env.room;
+
+    // 이미 호출이 도는 중일 때:
+    // - 수동 호출(!auto)이나 새 아웃풋(auto)이 들어오면 기존 백그라운드 자동 호출을 즉시 무효화하고 새 호출로 갈아탐
+    // - 단, 사용자가 수동 호출(!auto)을 돌리는 도중에 중복 수동 클릭한 경우만 중복 실행 방지
+    if (state.planBusy) {
+      const activeGen = state.planGenByRoom[room];
+      if (!auto && activeGen && !activeGen.auto && state.planBusyRoom === room) {
+        return false;
+      }
+      cancelPendingPlanGen(room);
+    }
+
+    const startChat = await readRoomChat(env);
+    const startAnchor = chatAnchorSig(startChat);
+    const startTurns = startChat ? countTurns(startChat) : (env.turns | 0);
+    const mySeq = (state.planGenSeq = (state.planGenSeq | 0) + 1);
+    state.planGenByRoom[room] = { seq: mySeq, auto, anchorSig: startAnchor };
+
     state.planBusy = true;
     state.planBusyRoom = room;
     if (!auto) {
@@ -2063,6 +2137,18 @@
       messages.push({ role: 'user', content: PLAN_TASK_PROMPT });
 
       const raw = await callLLM(messages);
+
+      // 호출이 도는 도중에 리롤·새 인풋·메시지 삭제·새 호출이 일어났는지 2중 검증
+      const curGen = state.planGenByRoom[room];
+      if (state.planGenSeq !== mySeq || !curGen || curGen.seq !== mySeq) {
+        return false;
+      }
+      const endChat = await readRoomChat(env);
+      if (chatAnchorSig(endChat) !== startAnchor) {
+        delete state.planGenByRoom[room];
+        return false;
+      }
+
       const parsed = parsePlanResponse(raw);
       if (parsed.refused || !parsed.plans.length) {
         throw new Error(parsed.refused
@@ -2078,7 +2164,9 @@
         selectedId: parsed.plans[0].id, // 추천안 기본 선택 필수 고정
         customText: prev.customText || '', // 수동 입력란 보존
         useCustom: false,
-        turnAt: env.turns + 1,
+        turnAt: startTurns + 1,
+        consumedChatId: '',
+        consumedTurn: 0,
         updatedAt: Date.now(),
       };
       await savePlan(room, nextData);
@@ -2094,13 +2182,18 @@
       }
       return true;
     } catch (e) {
-      console.error('[LD] 계획 짜기 실패', e);
-      if (!auto) state.planErr = 'LD 계획을 받지 못했어요: ' + (e && e.message ? e.message : String(e));
+      if (state.planGenSeq === mySeq) {
+        console.error('[LD] 계획 짜기 실패', e);
+        if (!auto) state.planErr = 'LD 계획을 받지 못했어요: ' + (e && e.message ? e.message : String(e));
+      }
       return false;
     } finally {
-      state.planBusy = false;
-      state.planBusyRoom = null;
-      if (state.surface === 'popover') render();
+      if (state.planGenSeq === mySeq) {
+        delete state.planGenByRoom[room];
+        state.planBusy = false;
+        state.planBusyRoom = null;
+        if (state.surface === 'popover') render();
+      }
     }
   }
 

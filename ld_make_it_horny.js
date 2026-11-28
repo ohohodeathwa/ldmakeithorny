@@ -2118,7 +2118,7 @@
       }
       const userPrompt = REFINE_TASK_PROMPT + '\n\n<DIRECTOR_GUIDELINE_DRAFT>\n'
         + (draft || '(empty — generate custom 4-part erotic directing blueprint from the sheets and recent logs)')
-        + '\n</DIRECTOR_GUIDELINE_DRAFT>';
+        + '\n</DIRECTOR_GUIDELINE_DRAFT>\n\n' + REFINE_CLOSING_WRAPPER;
       messages.push({ role: 'user', content: userPrompt });
 
       const raw = await callLLM(messages);

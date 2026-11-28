@@ -335,9 +335,12 @@
     dragMovedAt: 0,
 
     // LD 계획 탭
-    planData: null,           // { v: 1, briefing, plans: [{ id, label, title, body, isDefault }], selectedId, customText, useCustom, turnAt, updatedAt }
+    planData: null,           // { v: 1, briefing, plans: [{ id, label, title, body, isDefault }], selectedId, customText, useCustom, turnAt, consumedChatId, consumedTurn, updatedAt }
     planBusy: false,
     planBusyRoom: null,
+    planGenSeq: 0,            // 계획 생성 호출 세대 번호 (도중 리롤/메시지 삭제/새 호출 시 이전 호출 무효화)
+    planGenByRoom: {},        // { [room]: { seq, auto, anchorSig } }
+    rerollPlanByRoom: {},     // { [room]: { chatId, turn, title, body, isCustom, planData } } 인풋 chatId 귀속 리롤 보존 사본
     planErr: '',
     planExpandedId: null,
     briefCollapsed: false,

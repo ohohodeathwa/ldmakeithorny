@@ -2178,7 +2178,7 @@
         state.planExpandedId = nextData.selectedId;
         state.briefCollapsed = false;
       }
-      if (auto && state.surface !== 'popover') {
+      if (auto) {
         state.autoReadyRooms[room] = true;
         await mountOutputButton(true);
       }

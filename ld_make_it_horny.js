@@ -4639,6 +4639,9 @@
         initWhenInChat,
         hasLdDirective,
         reloadRoomState,
+        discardConsumedPlan,
+        cancelPendingPlanGen,
+        chatAnchorSig,
       },
     };
   }

@@ -2360,16 +2360,49 @@
   async function stepLdDirective(formated, room) {
     if (!room || hasLdDirective(formated)) return formated;
     const rk = room.slot.room;
+    // 본편 요청(새 인풋 전송 또는 리롤)이 출발할 때 돌고 있던 백그라운드 자동 계획 호출이 있으면 즉시 무효화
+    const pendingGen = state.planGenByRoom[rk];
+    if (pendingGen && pendingGen.auto) {
+      cancelPendingPlanGen(rk);
+    }
     await flushGuidelineDraft();
     await flushPlanCustomDraft();
 
-    const planData = await loadPlan(rk);
+    const turns = countTurns(room.chat);
+    const chatId = (room.input && room.input.chatId != null) ? String(room.input.chatId) : '';
+    let planData = await loadPlan(rk);
     const rawCustomGl = (await loadGuideline(rk)).trim();
     const customGl = isHardRefusal(rawCustomGl) ? '' : rawCustomGl;
+
+    // 1) 이미 직전 턴(다른 인풋 chatId)에서 소비된 계획이 아직 남아 있으면 즉시 폐기
+    if (planData.consumedChatId && chatId && planData.consumedChatId !== chatId) {
+      await discardConsumedPlan(rk, { skipActive: true, skipBtn: true, silent: true });
+      planData = await loadPlan(rk);
+    }
+
     const rawSel = selectedPlanInfo(planData);
-    const sel = (rawSel.hasPlan && !isHardRefusal(rawSel.body))
+    let sel = (rawSel.hasPlan && !isHardRefusal(rawSel.body))
       ? rawSel
       : { hasPlan: false, title: '', body: '', isCustom: false };
+
+    // 2) 인풋 chatId 귀속 리롤(재생성) 안전장치:
+    //    - 아웃풋 직후(onOutput) 계획이 즉시 폐기되었거나, 자동 받기로 다음 턴(turnAt > turns)용 새 계획이 이미 들어와 있더라도
+    //    - 지금 요청의 인풋 chatId가 직전 본편 요청에 계획을 실어 보냈던 인풋 chatId와 같다면(리롤!),
+    //      그 인풋에 귀속된 계획을 그대로 꺼내 재주입하고 다음 턴용 새 계획은 건드리지 않음
+    const rerollSnap = state.rerollPlanByRoom[rk];
+    const isRerollOfSnap = !!(chatId && rerollSnap && rerollSnap.chatId === chatId && rerollSnap.body && !isHardRefusal(rerollSnap.body));
+    const isFutureAutoPlan = !!(sel.hasPlan && !planData.consumedChatId && planData.turnAt > turns);
+    let usedRerollSnap = false;
+    if (isRerollOfSnap && (!sel.hasPlan || isFutureAutoPlan)) {
+      sel = {
+        hasPlan: true,
+        title: rerollSnap.title || '추천안',
+        body: rerollSnap.body,
+        isCustom: !!rerollSnap.isCustom,
+      };
+      usedRerollSnap = true;
+    }
+
     const checkedSigs = await loadLorePick(rk);
     const userName = await getPersonaName(room.chat);
 
@@ -2413,12 +2446,37 @@
     const nextFormated = insertLdDirective(formated, finalDirective);
 
     if (nextFormated !== formated) {
-      const turns = countTurns(room.chat);
-      const chatId = (room.input && room.input.chatId != null) ? room.input.chatId : null;
+      // 이번에 활성 계획이 본편 요청에 실렸다면:
+      // 1) 이 인풋 chatId에 귀속된 리롤 사본으로 기록 (아웃풋 직후 화면 계획이 폐기된 뒤에도 같은 인풋 리롤 시 100% 복원)
+      // 2) planData에도 consumedChatId를 표시해 다음 턴(다른 chatId)에서 재탕되지 않게 함
+      if (sel.hasPlan) {
+        if (chatId) {
+          state.rerollPlanByRoom[rk] = {
+            chatId,
+            turn: turns,
+            title: sel.title,
+            body: sel.body,
+            isCustom: !!sel.isCustom,
+          };
+        }
+        if (!usedRerollSnap && chatId && planData.consumedChatId !== chatId) {
+          planData.consumedChatId = chatId;
+          planData.consumedTurn = turns;
+          await savePlan(rk, planData, { skipActive: true });
+          if (state.env && state.env.room === rk) state.planData = planData;
+        }
+      } else if (chatId && (!rerollSnap || rerollSnap.chatId !== chatId)) {
+        // 계획 없이 보낸 새 턴 인풋이면 이전 턴 리롤 사본 정리
+        delete state.rerollPlanByRoom[rk];
+      }
+
+      const activePlanForRecord = sel.hasPlan
+        ? (usedRerollSnap ? { v: 1, plans: [{ id: 'plan-1', title: sel.title, body: sel.body, isDefault: true }], selectedId: 'plan-1' } : planData)
+        : emptyPlanData();
       await writeLdActive(rk, {
         turn: turns,
-        chatId,
-        plan: sel.hasPlan ? planData : emptyPlanData(),
+        chatId: chatId || null,
+        plan: activePlanForRecord,
         guidelineText: customGl,
       });
 
@@ -2460,22 +2518,33 @@
   };
 
   const onOutput = async (arg) => {
-    // 재생성 포함 매 출력 완료 시 아웃풋 고정 버튼·마커 즉시 재렌더
-    try { await mountOutputButton(true); } catch (e) { /* 무시 */ }
-
-    if (!state.settings.planAuto) return;
     try {
       const cur = await readCurrentChat();
-      if (!cur) return;
-      if (arg && Number.isInteger(arg.characterIndex) && Number.isInteger(arg.chatIndex)
-        && (arg.characterIndex !== cur.charIdx || arg.chatIndex !== cur.chatIdx)) return;
-      const env = await resolveEnv();
-      if (!env) return;
-      // 팝오버는 열지 않고 백그라운드 보조 호출 후 마커만 표시
-      await runPlanGeneration({ auto: true, env });
+      if (cur) {
+        if (arg && Number.isInteger(arg.characterIndex) && Number.isInteger(arg.chatIndex)
+          && (arg.characterIndex !== cur.charIdx || arg.chatIndex !== cur.chatIdx)) {
+          try { await mountOutputButton(true); } catch (e) { /* 무시 */ }
+          return;
+        }
+        const env = await resolveEnv();
+        if (env) {
+          // 1) 이전 백그라운드 자동 호출이 돌고 있었다면 먼저 무효화
+          cancelPendingPlanGen(env.room);
+          // 2) 다음 턴 아웃풋이 나왔으므로 직전 턴 계획은 즉시 폐기 (인풋 chatId 귀속 리롤 사본은 rerollPlanByRoom에 보존됨)
+          await discardConsumedPlan(env.room, { skipBtn: true });
+          // 3) 자동 받기가 켜져 있으면 새 계획 생성 호출 후 완료 시 점 마커 표시, 꺼져 있으면 폐기된 상태로 버튼만 재렌더
+          if (state.settings.planAuto) {
+            await mountOutputButton(true);
+            await runPlanGeneration({ auto: true, env });
+            return;
+          }
+        }
+      }
     } catch (e) {
-      console.warn('[LD] 매 턴 자동 계획 받기 실패', e);
+      console.warn('[LD] 출력 후 계획 정리/자동 받기 실패', e);
     }
+    // 재생성 포함 매 출력 완료 시 아웃풋 고정 버튼·마커 즉시 재렌더
+    try { await mountOutputButton(true); } catch (e) { /* 무시 */ }
   };
 
   let replacerPending = null;

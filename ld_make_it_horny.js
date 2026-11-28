@@ -1252,6 +1252,8 @@
     for (const [room, text] of jobs) {
       const cur = (state.env && state.env.room === room && state.planData) ? state.planData : await loadPlan(room);
       cur.customText = text;
+      cur.consumedChatId = '';
+      cur.consumedTurn = 0;
       await savePlan(room, cur);
     }
   }

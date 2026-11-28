@@ -1058,15 +1058,17 @@
     }
   }
 
-  function emptyPlanData() {
+  function emptyPlanData(keepCustomText) {
     return {
       v: 1,
       briefing: '',
       plans: [],
       selectedId: '',
-      customText: '',
+      customText: typeof keepCustomText === 'string' ? keepCustomText : '',
       useCustom: false,
       turnAt: 0,
+      consumedChatId: '',
+      consumedTurn: 0,
       updatedAt: 0,
     };
   }
@@ -1089,6 +1091,8 @@
       customText: typeof d.customText === 'string' ? d.customText : '',
       useCustom: !!d.useCustom,
       turnAt: Number.isFinite(d.turnAt) ? (d.turnAt | 0) : 0,
+      consumedChatId: typeof d.consumedChatId === 'string' ? d.consumedChatId : '',
+      consumedTurn: Number.isFinite(d.consumedTurn) ? (d.consumedTurn | 0) : 0,
       updatedAt: Number(d.updatedAt) || 0,
     };
   }
@@ -1103,6 +1107,8 @@
       customText: String((data && data.customText) || ''),
       useCustom: !!(data && data.useCustom),
       turnAt: Number.isFinite(data && data.turnAt) ? (data.turnAt | 0) : 0,
+      consumedChatId: String((data && data.consumedChatId) || ''),
+      consumedTurn: Number.isFinite(data && data.consumedTurn) ? (data.consumedTurn | 0) : 0,
       updatedAt: Date.now(),
     };
     const empty = !rec.briefing.trim() && !rec.plans.length && !rec.customText.trim();

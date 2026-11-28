@@ -4094,15 +4094,25 @@
           if (!state.planData || !pid) break;
           state.planData.selectedId = pid;
           state.planData.useCustom = false;
+          state.planData.consumedChatId = '';
+          state.planData.consumedTurn = 0;
           state.planExpandedId = pid;
-          if (state.env) await savePlan(state.env.room, state.planData);
+          if (state.env) {
+            delete state.autoReadyRooms[state.env.room];
+            await savePlan(state.env.room, state.planData);
+          }
           render();
           break;
         }
         case 'plan-select-custom': {
           if (!state.planData) state.planData = emptyPlanData();
           state.planData.useCustom = true;
-          if (state.env) await savePlan(state.env.room, state.planData);
+          state.planData.consumedChatId = '';
+          state.planData.consumedTurn = 0;
+          if (state.env) {
+            delete state.autoReadyRooms[state.env.room];
+            await savePlan(state.env.room, state.planData);
+          }
           render();
           const ta = document.getElementById('ldPlanCustom');
           if (ta && typeof ta.focus === 'function') ta.focus();

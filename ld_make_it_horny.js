@@ -2722,19 +2722,20 @@
       const hostMsg = await findLastAssistantContainer(root);
       if (!hostMsg) return false;
 
-      let roomKey = state.env ? state.env.room : null;
-      if (!roomKey) {
-        try {
-          const cur = await readCurrentChat();
-          if (cur) {
-            const slot = await slotOf(cur.charIdx, cur.chatIdx, cur.chat);
-            if (slot) roomKey = slot.room;
-          }
-        } catch (e) { roomKey = null; }
-      }
-      const hasDot = !!(roomKey && state.autoReadyRooms[roomKey]);
+      let roomKey = null;
+      try {
+        const cur = await readCurrentChat();
+        if (cur) {
+          const slot = await slotOf(cur.charIdx, cur.chatIdx, cur.chat);
+          if (slot) roomKey = slot.room;
+        }
+      } catch (e) { roomKey = null; }
+      if (!roomKey && state.env) roomKey = state.env.room;
 
-      if (!force && outBtnEl && state.outBtnHasDot === hasDot) {
+      const isBusy = !!(roomKey && state.planBusy && state.planBusyRoom === roomKey);
+      const hasDot = !!(roomKey && !isBusy && state.autoReadyRooms[roomKey]);
+
+      if (!force && outBtnEl && state.outBtnHasDot === hasDot && state.outBtnIsBusy === isBusy) {
         try {
           const exists = await hostMsg.querySelector('[' + OUT_WRAP_ATTR + ']');
           if (exists) return true;
@@ -2752,18 +2753,28 @@
       await btn.setAttribute(OUT_BTN_ATTR, '1');
       await btn.setAttribute('x-inlay-ignore', 'true');
       await btn.setAttribute('x-ld-dot', hasDot ? '1' : '0');
-      await btn.setStyleAttribute(
-        'position:relative;display:inline-flex;align-items:center;gap:5px;padding:4px 10px;'
-        + 'border-radius:999px;border:1px solid #b85d79;background:rgba(142,47,77,0.20);'
-        + 'color:#b85d79;font-size:12px;font-weight:600;cursor:pointer;line-height:1.2;'
-      );
+      await btn.setAttribute('x-ld-busy', isBusy ? '1' : '0');
+      const btnStyle = hasDot
+        ? ('position:relative;display:inline-flex;align-items:center;gap:5px;padding:4px 10px;'
+          + 'border-radius:999px;border:1.5px solid #ff9ebb;background:rgba(190,65,105,0.42);'
+          + 'color:#ffd6e2;box-shadow:0 0 8px rgba(255,140,175,0.38);font-size:12px;font-weight:700;cursor:pointer;line-height:1.2;')
+        : isBusy
+          ? ('position:relative;display:inline-flex;align-items:center;gap:5px;padding:4px 10px;'
+            + 'border-radius:999px;border:1px solid #c86d88;background:rgba(142,47,77,0.28);'
+            + 'color:#df8da5;font-size:12px;font-weight:600;cursor:pointer;line-height:1.2;')
+          : ('position:relative;display:inline-flex;align-items:center;gap:5px;padding:4px 10px;'
+            + 'border-radius:999px;border:1px solid #b85d79;background:rgba(142,47,77,0.20);'
+            + 'color:#b85d79;font-size:12px;font-weight:600;cursor:pointer;line-height:1.2;');
+      await btn.setStyleAttribute(btnStyle);
       if (typeof btn.setInnerHTML === 'function') {
         await btn.setInnerHTML(
           '<span>💖 LD</span>'
-          + (hasDot ? '<span x-ld-marker="1" style="display:inline-block;width:7px;height:7px;border-radius:50%;background:#d9386a;margin-left:2px;" title="새 LD 계획이 준비됐어요"></span>' : '')
+          + (hasDot
+            ? '<span x-ld-marker="1" style="color:#fff0f5;font-size:10px;line-height:1;margin-left:2px;" title="새 LD 계획이 준비됐어요">●</span>'
+            : (isBusy ? '<span x-ld-busy-mark="1" style="margin-left:2px;font-weight:700;" title="LD가 계획을 짜고 있어요">…</span>' : ''))
         );
       } else if (typeof btn.setTextContent === 'function') {
-        await btn.setTextContent(hasDot ? '💖 LD ●' : '💖 LD');
+        await btn.setTextContent(hasDot ? '💖 LD ●' : (isBusy ? '💖 LD …' : '💖 LD'));
       }
 
       outBtnClickId = await btn.addEventListener('click', async () => {
@@ -2775,6 +2786,7 @@
       await hostMsg.appendChild(wrap);
       outBtnEl = btn;
       state.outBtnHasDot = hasDot;
+      state.outBtnIsBusy = isBusy;
       state.outBtnMountedAt = Date.now();
       return true;
     } catch (e) {

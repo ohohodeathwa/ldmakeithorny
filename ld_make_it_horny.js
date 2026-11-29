@@ -2635,13 +2635,15 @@
     } catch (e) { /* 폴백 탐색으로 진행 */ }
 
     // 2) RisuAI 실제 DOM: data-chat-id 또는 data-chat-index로 해당 어시스턴트 메시지 행을 찾고 내부 본문(.chattext)을 지정
-    //    (주의: data-chat-index가 없는 일반 .risu-chat은 좌측 사이드바의 채팅방 목록 컨테이너이므로 절대 선택하지 않음)
+    //    (주의: 메시지 편집 버튼을 눌러 편집 모드에 들어가면 row 안의 .chattext가 사라지고 <textarea>로 바뀌므로,
+    //     이때 row(가로 flex-row 컨테이너) 자체에 width:100% 래퍼를 붙이면 편집 화면이 절반으로 우그러든다.
+    //     따라서 row를 찾았는데 내부에 .chattext가 없으면 즉시 null을 반환해 편집 중에는 버튼을 떼어 둔다.)
     if (targetChatId) {
       try {
         const row = await root.querySelector('[data-chat-id="' + targetChatId + '"]');
         if (row) {
           const ct = (typeof row.querySelector === 'function') ? await row.querySelector('.chattext') : null;
-          return ct || row;
+          return ct || null;
         }
       } catch (e) { /* 무시 */ }
     }
@@ -2650,7 +2652,7 @@
         const row = await root.querySelector('[data-chat-index="' + targetIdx + '"]');
         if (row) {
           const ct = (typeof row.querySelector === 'function') ? await row.querySelector('.chattext') : null;
-          return ct || row;
+          return ct || null;
         }
       } catch (e) { /* 무시 */ }
     }
@@ -2663,7 +2665,7 @@
         const firstRow = await list.at(0);
         if (firstRow) {
           const ct = (typeof firstRow.querySelector === 'function') ? await firstRow.querySelector('.chattext') : null;
-          return ct || firstRow;
+          return ct || null;
         }
       }
     } catch (e) { /* 다음 셀렉터 시도 */ }

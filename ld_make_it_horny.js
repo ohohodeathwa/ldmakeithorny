@@ -2724,7 +2724,10 @@
       if (!root || typeof root.createElement !== 'function') return false;
 
       const hostMsg = await findLastAssistantContainer(root);
-      if (!hostMsg) return false;
+      if (!hostMsg) {
+        await unmountOutputButton();
+        return false;
+      }
 
       let roomKey = null;
       try {

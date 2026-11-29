@@ -2119,10 +2119,12 @@
 
     state.planBusy = true;
     state.planBusyRoom = room;
+    delete state.autoReadyRooms[room];
     if (!auto) {
       state.planErr = '';
       if (state.surface === 'popover') render();
     }
+    try { await mountOutputButton(true); } catch (e) { /* 무시 */ }
 
     try {
       await flushGuidelineDraft();

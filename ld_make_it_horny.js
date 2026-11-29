@@ -1,7 +1,7 @@
 //@name LD_make_it_horny
-//@display-name LD야 꼴리게 해봐 v1.0.0
+//@display-name LD야 꼴리게 해봐 v1.0.1
 //@api 3.0
-//@version 1.0.0
+//@version 1.0.1
 //@update-url https://raw.githubusercontent.com/ohohodeathwa/ldmakeithorny/main/ld_make_it_horny.js
 
 (async () => {
@@ -17,7 +17,7 @@
   // 상수 및 저장소 키 (광고 차단기 회피: UI/DOM/CSS/상태 식별자는 ld 접두만 사용)
   // ==========================================================================
 
-  const LD_VERSION = '1.0.0';
+  const LD_VERSION = '1.0.1';
 
   // LD 전용 저장소 키 (쓰기·삭제는 오직 ld_plugin: 접두어 키만 수행, storage.clear() 절대 금지)
   const LD_PREFIX = 'ld_plugin:';
@@ -440,8 +440,30 @@
   function isMainChatRequest(formated, msgs) {
     if (!Array.isArray(formated) || !Array.isArray(msgs)) return false;
     const input = lastInputOf(msgs);
-    if (!input || input.chatId == null || input.chatId === '') return false;
-    return formated.some((m) => m && m.memo === input.chatId);
+    if (!input) return false;
+    // 1) 표준 매칭: 채팅의 마지막 user 메시지 chatId가 formated 내 memo와 일치
+    if (input.chatId != null && input.chatId !== '' && formated.some((m) => m && m.memo === input.chatId)) {
+      return true;
+    }
+    // 2) 실기 폴백: 마지막 user 메시지에 아직 chatId/memo가 부여되지 않은 환경 방어
+    //    - LD 자체 백그라운드 호출(<PRODUCTION_CONTEXT> / [LD_TASK)은 무조건 제외
+    if (formated.some((m) => m && typeof m.content === 'string'
+      && (m.content.includes('<PRODUCTION_CONTEXT>') || m.content.includes('[LD_TASK')))) {
+      return false;
+    }
+    //    - 본편 요청은 반드시 system 프롬프트와 마지막 user 메시지를 포함해야 함
+    if (!formated.some((m) => m && m.role === 'system')) return false;
+    const inputText = String(input.data || '').trim();
+    if (!inputText) return false;
+    for (let i = formated.length - 1; i >= 0; i--) {
+      const fm = formated[i];
+      if (!fm) continue;
+      if (fm.role === 'user') {
+        const fc = String(fm.content || '').trim();
+        return fc === inputText || (inputText.length >= 2 && fc.endsWith(inputText));
+      }
+    }
+    return false;
   }
 
   function isLdCharacter(char) {
@@ -1257,6 +1279,7 @@
       cur.consumedChatId = '';
       cur.consumedTurn = 0;
       await savePlan(room, cur);
+      syncRerollSnapSelection(room, cur);
     }
   }
 
@@ -2092,6 +2115,77 @@
     }
   }
 
+  // 사용자가 직전 인풋으로 받은 다음 턴 아웃풋이 마음에 들지 않아 그 아웃풋(또는 아웃풋+직전 인풋)을 삭제했을 때,
+  // 직전 인풋에 보존해 둔 계획 1·2·3 전체 세트(planSnap)를 즉시 자동 복원하여 다른 계획(예: 2번)으로 바꿔 다시 보낼 수 있게 함
+  async function maybeRestorePlanOnOutputRemoved(room, chat, opts) {
+    if (!room || !chat) return false;
+    const snap = state.rerollPlanByRoom[room];
+    if (!snap || !snap.planSnap || !Array.isArray(snap.planSnap.plans) || !snap.planSnap.plans.length) {
+      return false;
+    }
+    const msgs = Array.isArray(chat.message) ? chat.message : [];
+    const lastValid = lastValidMsgOf(msgs);
+    const turns = countTurns(chat);
+
+    // 케이스 A: 방금 나온 다음 턴 아웃풋만 삭제하여 마지막 유효 메시지가 다시 직전 user 인풋으로 돌아온 상태
+    const isOutputOnlyRemoved = !!(lastValid && lastValid.role === 'user'
+      && ((snap.chatId && String(lastValid.chatId || '') === snap.chatId) || turns === snap.turn));
+    // 케이스 B: 방금 나온 아웃풋과 직전 user 인풋까지 함께 삭제하여 계획을 뽑았던 직전 턴 상태로 돌아온 상태
+    const isInputAndOutputRemoved = !!(snap.turn > 0 && turns === snap.turn - 1
+      && (!lastValid || lastValid.role !== 'user' || (snap.chatId && String(lastValid.chatId || '') !== snap.chatId)));
+
+    if (!isOutputOnlyRemoved && !isInputAndOutputRemoved) {
+      return false;
+    }
+
+    const curPlan = await loadPlan(room);
+    const hasActiveSameTurnPlan = !!(curPlan.plans && curPlan.plans.length && (!curPlan.turnAt || curPlan.turnAt <= snap.turn));
+    if (hasActiveSameTurnPlan) {
+      return false;
+    }
+
+    // 삭제된 아웃풋을 기반으로 돌고 있던 백그라운드 자동 계획 호출이 있으면 즉시 취소
+    const pendingGen = state.planGenByRoom[room];
+    if (pendingGen && pendingGen.auto) {
+      cancelPendingPlanGen(room);
+    }
+
+    const restored = JSON.parse(JSON.stringify(snap.planSnap));
+    restored.consumedChatId = '';
+    restored.consumedTurn = 0;
+    if (curPlan.customText && !restored.customText) {
+      restored.customText = curPlan.customText;
+    }
+    const o = opts || {};
+    await savePlan(room, restored, { skipActive: !!o.skipActive });
+    delete state.autoReadyRooms[room];
+    if (state.env && state.env.room === room) {
+      state.planData = restored;
+      state.planExpandedId = restored.selectedId;
+      if (state.surface === 'popover' && !o.silent) render();
+    }
+    return true;
+  }
+
+  // 아웃풋 삭제 후 복원된 계획 세트에서 다른 선택지(예: 2번)로 변경했을 때 리롤 스냅샷의 선택 상태도 함께 동기화
+  function syncRerollSnapSelection(room, planData) {
+    if (!room || !planData) return;
+    const snap = state.rerollPlanByRoom[room];
+    if (!snap) return;
+    const sel = selectedPlanInfo(planData);
+    if (sel.hasPlan) {
+      snap.title = sel.title;
+      snap.body = sel.body;
+      snap.isCustom = !!sel.isCustom;
+    }
+    if (Array.isArray(planData.plans) && planData.plans.length) {
+      const copy = JSON.parse(JSON.stringify(planData));
+      copy.consumedChatId = '';
+      copy.consumedTurn = 0;
+      snap.planSnap = copy;
+    }
+  }
+
   async function runPlanGeneration(opts) {
     const o = opts || {};
     const auto = !!o.auto;
@@ -2175,6 +2269,9 @@
         updatedAt: Date.now(),
       };
       await savePlan(room, nextData);
+      if (!auto) {
+        delete state.rerollPlanByRoom[room];
+      }
 
       if (state.env && state.env.room === room) {
         state.planData = nextData;
@@ -2338,7 +2435,7 @@
   }
 
   async function requestRoomOf(formated) {
-    if (!Array.isArray(formated) || !formated.some((m) => m && m.memo != null && m.memo !== '')) return null;
+    if (!Array.isArray(formated) || !formated.length) return null;
     const cur = await readCurrentChat();
     if (!cur) return null;
     const msgs = (cur.chat && Array.isArray(cur.chat.message)) ? cur.chat.message : [];
@@ -2374,13 +2471,16 @@
     await flushPlanCustomDraft();
 
     const turns = countTurns(room.chat);
-    const chatId = (room.input && room.input.chatId != null) ? String(room.input.chatId) : '';
+    const chatId = (room.input && room.input.chatId != null && String(room.input.chatId) !== '')
+      ? String(room.input.chatId)
+      : ('turn-' + turns);
     let planData = await loadPlan(rk);
     const rawCustomGl = (await loadGuideline(rk)).trim();
     const customGl = isHardRefusal(rawCustomGl) ? '' : rawCustomGl;
 
-    // 1) 이미 직전 턴(다른 인풋 chatId)에서 소비된 계획이 아직 남아 있으면 즉시 폐기
-    if (planData.consumedChatId && chatId && planData.consumedChatId !== chatId) {
+    // 1) 이미 직전 턴(다른 인풋 chatId 또는 과거 턴)에서 소비된 계획이 아직 남아 있으면 즉시 폐기
+    if ((planData.consumedChatId && chatId && planData.consumedChatId !== chatId)
+      || (planData.consumedTurn > 0 && turns > planData.consumedTurn)) {
       await discardConsumedPlan(rk, { skipActive: true, skipBtn: true, silent: true });
       planData = await loadPlan(rk);
     }
@@ -2390,12 +2490,13 @@
       ? rawSel
       : { hasPlan: false, title: '', body: '', isCustom: false };
 
-    // 2) 인풋 chatId 귀속 리롤(재생성) 안전장치:
+    // 2) 인풋 chatId 귀속 리롤(재생성) 및 아웃풋 삭제 후 재시도 안전장치:
     //    - 아웃풋 직후(onOutput) 계획이 즉시 폐기되었거나, 자동 받기로 다음 턴(turnAt > turns)용 새 계획이 이미 들어와 있더라도
-    //    - 지금 요청의 인풋 chatId가 직전 본편 요청에 계획을 실어 보냈던 인풋 chatId와 같다면(리롤!),
-    //      그 인풋에 귀속된 계획을 그대로 꺼내 재주입하고 다음 턴용 새 계획은 건드리지 않음
+    //    - 지금 요청의 인풋 chatId가 직전 본편 요청에 계획을 실어 보냈던 인풋 chatId와 같거나 같은 턴 리롤이라면,
+    //      그 인풋에 귀속된 계획을 그대로 꺼내 재주입하고, 보존해 둔 계획 1·2·3 세트(planSnap)도 복원
     const rerollSnap = state.rerollPlanByRoom[rk];
-    const isRerollOfSnap = !!(chatId && rerollSnap && rerollSnap.chatId === chatId && rerollSnap.body && !isHardRefusal(rerollSnap.body));
+    const isRerollOfSnap = !!(rerollSnap && rerollSnap.body && !isHardRefusal(rerollSnap.body)
+      && ((chatId && rerollSnap.chatId === chatId) || (turns > 0 && rerollSnap.turn === turns)));
     const isFutureAutoPlan = !!(sel.hasPlan && !planData.consumedChatId && planData.turnAt > turns);
     let usedRerollSnap = false;
     if (isRerollOfSnap && (!sel.hasPlan || isFutureAutoPlan)) {
@@ -2452,25 +2553,33 @@
 
     if (nextFormated !== formated) {
       // 이번에 활성 계획이 본편 요청에 실렸다면:
-      // 1) 이 인풋 chatId에 귀속된 리롤 사본으로 기록 (아웃풋 직후 화면 계획이 폐기된 뒤에도 같은 인풋 리롤 시 100% 복원)
-      // 2) planData에도 consumedChatId를 표시해 다음 턴(다른 chatId)에서 재탕되지 않게 함
+      // 1) 이 인풋 chatId에 귀속된 리롤 사본 + 계획 1·2·3 전체 세트(planSnap)로 기록
+      //    (아웃풋 직후 화면 계획이 폐기된 뒤에도 같은 인풋 리롤 또는 아웃풋 삭제 후 2번 계획으로 재선택 시 100% 복원)
+      // 2) planData에도 consumedChatId/consumedTurn을 표시해 다음 턴에서 재탕되지 않게 함
       if (sel.hasPlan) {
-        if (chatId) {
-          state.rerollPlanByRoom[rk] = {
-            chatId,
-            turn: turns,
-            title: sel.title,
-            body: sel.body,
-            isCustom: !!sel.isCustom,
-          };
+        let snapSet = null;
+        if (!usedRerollSnap && Array.isArray(planData.plans) && planData.plans.length) {
+          snapSet = JSON.parse(JSON.stringify(planData));
+          snapSet.consumedChatId = '';
+          snapSet.consumedTurn = 0;
+        } else if (rerollSnap && rerollSnap.planSnap) {
+          snapSet = JSON.parse(JSON.stringify(rerollSnap.planSnap));
         }
-        if (!usedRerollSnap && chatId && planData.consumedChatId !== chatId) {
+        state.rerollPlanByRoom[rk] = {
+          chatId,
+          turn: turns,
+          title: sel.title,
+          body: sel.body,
+          isCustom: !!sel.isCustom,
+          planSnap: snapSet,
+        };
+        if (!usedRerollSnap && (planData.consumedChatId !== chatId || planData.consumedTurn !== turns)) {
           planData.consumedChatId = chatId;
           planData.consumedTurn = turns;
           await savePlan(rk, planData, { skipActive: true });
           if (state.env && state.env.room === rk) state.planData = planData;
         }
-      } else if (chatId && (!rerollSnap || rerollSnap.chatId !== chatId)) {
+      } else if (!rerollSnap || (rerollSnap.chatId !== chatId && rerollSnap.turn !== turns)) {
         // 계획 없이 보낸 새 턴 인풋이면 이전 턴 리롤 사본 정리
         delete state.rerollPlanByRoom[rk];
       }
@@ -2552,14 +2661,24 @@
     try { await mountOutputButton(true); } catch (e) { /* 무시 */ }
   };
 
+  // RisuAI v3.0 공식 스크립트 핸들러('output') 래퍼: 본문 content를 절대 변형하지 않고 즉시 반환하면서 onOutput 후처리 트리거
+  const onOutputScript = async (content) => {
+    setTimeout(() => {
+      onOutput().catch(() => {});
+    }, 0);
+    return content;
+  };
+
   let replacerPending = null;
   async function ensureReplacer() {
     if (state.replacerRegistered) return;
     if (replacerPending) return replacerPending;
     const p = (async () => {
       try {
-        await api.addRisuReplacer('beforeRequest', onBeforeRequest);
-        state.replacerRegistered = true;
+        if (typeof api.addRisuReplacer === 'function') {
+          const r = await api.addRisuReplacer('beforeRequest', onBeforeRequest);
+          if (r !== false) state.replacerRegistered = true;
+        }
       } catch (e) { console.warn('[LD] beforeRequest 훅 등록 실패', e); }
     })();
     replacerPending = p;
@@ -2572,8 +2691,13 @@
     if (listenerPending) return listenerPending;
     const p = (async () => {
       try {
-        await api.addRisuChatListener('output', onOutput);
-        state.chatListenerRegistered = true;
+        if (typeof api.addRisuChatListener === 'function') {
+          const r = await api.addRisuChatListener('output', onOutput);
+          if (r !== false) state.chatListenerRegistered = true;
+        } else if (typeof api.addRisuScriptHandler === 'function') {
+          const r = await api.addRisuScriptHandler('output', onOutputScript);
+          if (r !== false) state.chatListenerRegistered = true;
+        }
       } catch (e) { console.warn('[LD] output 리스너 등록 실패', e); }
     })();
     listenerPending = p;
@@ -3008,6 +3132,18 @@
       state.loreLoadedRoom = null;
       return;
     }
+    const chat = await readRoomChat(env);
+    if (chat) {
+      const msgs = Array.isArray(chat.message) ? chat.message : [];
+      const lastValid = lastValidMsgOf(msgs);
+      const curPlan = await loadPlan(env.room);
+      // 1) 이미 인풋에 소비된 계획(consumedChatId / consumedTurn)이 있는데 어시스턴트 응답이 완료된 상태면 즉시 폐기 폴백
+      if (lastValid && lastValid.role === 'char' && (curPlan.consumedChatId || curPlan.consumedTurn > 0)) {
+        await discardConsumedPlan(env.room, { skipActive: true, skipBtn: true, silent: true });
+      }
+      // 2) 반대로 어시스턴트 아웃풋을 삭제해 직전 인풋 상태로 돌아왔다면 보존해 둔 직전 계획 1·2·3 전체 세트를 자동 복원
+      await maybeRestorePlanOnOutputRemoved(env.room, chat, { skipActive: true, silent: true });
+    }
     state.planData = await loadPlan(env.room);
     state.guidelineText = await loadGuideline(env.room);
     state.loreChecked = await loadLorePick(env.room);
@@ -3090,6 +3226,8 @@
           state.roomSig = sig;
           await reloadRoomState(env);
           render();
+        } else {
+          await syncCurrentRoomActive();
         }
       } catch (e) { /* 다음 주기에 재시도 */ }
     }, ROOM_WATCH_MS);
@@ -3505,21 +3643,34 @@
     .ldBrief { background: var(--ldAccentSoft); border: 1px solid var(--ldBorder); border-radius: 10px; padding: 8px 10px; font-size: 12px; line-height: 1.55; }
     .ldBriefHead { font-size: 11.5px; font-weight: 700; color: var(--ldAccentText); display: flex; align-items: center; justify-content: space-between; gap: 6px; cursor: pointer; user-select: none; }
     .ldBriefBody { margin-top: 4px; }
+    .ldPlanNotice {
+      font-size: 11.5px; font-weight: 700; color: var(--ldAccentText);
+      padding: 2px 4px 0; display: flex; align-items: center; gap: 5px;
+    }
     .ldPlanList { display: flex; flex-direction: column; gap: 6px; }
     .ldPlanCard {
       border: 1px solid var(--ldBorder); background: var(--ldCard); border-radius: 10px;
       padding: 8px 10px; cursor: pointer; display: flex; flex-direction: column; gap: 4px;
     }
-    .ldPlanCard.ldSelected { border-color: var(--ldAccentText); background: var(--ldAccentSoft); }
+    .ldPlanCard.ldSelected {
+      border: 2px solid var(--ldAccentText); background: var(--ldAccentSoft);
+      box-shadow: 0 0 0 1px var(--ldAccentSoft);
+    }
     .ldPlanTop { display: flex; align-items: center; gap: 6px; }
+    .ldPlanRadio { accent-color: var(--ldAccent); cursor: pointer; flex: 0 0 auto; margin: 0; }
     .ldBadge { font-size: 10.5px; font-weight: 700; padding: 1px 6px; border-radius: 999px; background: var(--ldAccent); color: #fff; flex: 0 0 auto; }
     .ldBadgeSub { font-size: 10.5px; font-weight: 600; padding: 1px 6px; border-radius: 999px; border: 1px solid var(--ldBorder); color: var(--ldSub); flex: 0 0 auto; }
+    .ldBadgeActive { font-size: 10.5px; font-weight: 700; padding: 1px 7px; border-radius: 999px; background: var(--ldAccent); color: #fff; flex: 0 0 auto; }
     .ldPlanTitle { font-size: 12.5px; font-weight: 700; flex: 1 1 auto; min-width: 0; }
     .ldPlanBody { font-size: 11.5px; color: var(--ldSub); line-height: 1.48; white-space: pre-wrap; word-break: break-word; }
     .ldPlanCard.ldSelected .ldPlanBody { color: var(--ldText); }
     .ldManualBox { border: 1px solid var(--ldBorder); background: var(--ldCard); border-radius: 10px; padding: 8px 10px; display: flex; flex-direction: column; gap: 5px; }
-    .ldManualBox.ldSelected { border-color: var(--ldAccentText); background: var(--ldAccentSoft); }
+    .ldManualBox.ldSelected {
+      border: 2px solid var(--ldAccentText); background: var(--ldAccentSoft);
+      box-shadow: 0 0 0 1px var(--ldAccentSoft);
+    }
     .ldManualHead { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 700; cursor: pointer; }
+    .ldManualHeadLabel { flex: 1 1 auto; }
     .ldArea {
       width: 100%; border: 1px solid var(--ldBorder); border-radius: 8px; background: var(--ldInput);
       color: inherit; padding: 7px 9px; font-size: 12px; line-height: 1.5; font-family: inherit; resize: vertical;
@@ -3629,6 +3780,7 @@
           + (col ? '' : '<div class="ldBriefBody">' + esc(pd.briefing).replace(/\n/g, '<br>') + '</div>')
           + '</div>';
       }
+      out += '<div class="ldPlanNotice">선택한 계획이 다음 턴에 실행돼요.</div>';
       out += '<div class="ldPlanList">';
       pd.plans.forEach((p, idx) => {
         const selected = !pd.useCustom && pd.selectedId === p.id;
@@ -3636,6 +3788,7 @@
         const preview = expanded ? p.body : (p.body.slice(0, 110) + (p.body.length > 110 ? '…' : ''));
         out += '<div class="ldPlanCard' + (selected ? ' ldSelected' : '') + '" data-action="plan-select" data-pid="' + esc(p.id) + '">'
           + '<div class="ldPlanTop">'
+          + '<input type="radio" class="ldPlanRadio" name="ldPlanPick" ' + (selected ? 'checked' : '') + ' readonly>'
           + '<span class="' + (idx === 0 ? 'ldBadge' : 'ldBadgeSub') + '">' + esc(p.label || (idx === 0 ? '추천안' : '선택지 ' + (idx + 1))) + '</span>'
           + '<span class="ldPlanTitle">' + esc(p.title) + '</span>'
           + (idx === 0 ? '<span class="ldBadgeSub">기본</span>' : '')
@@ -3647,7 +3800,7 @@
     } else {
       const idleMsg = (state.env && state.env.isLdCard)
         ? LD_CARD_IDLE_MSG
-        : '아래 [계획 짜기]를 누르면 현재 대화와 시트를 읽고 다음 턴에 바로 꽂아 넣을 추천안과 선택지를 짜 드릴게요. 계획을 짜지 않아도 LD 지침(빈칸이면 기본 지침)이 다음 턴에 작동해요.';
+        : '아래 [다음 턴 계획 짜기]를 누르면 현재 대화와 시트를 읽고 다음 턴에 바로 꽂아 넣을 추천안과 선택지를 짜 드릴게요. 계획을 짜지 않아도 LD 지침(빈칸이면 기본 지침)이 다음 턴에 작동해요.';
       out += '<div class="ldHint">' + esc(idleMsg) + '</div>';
     }
 
@@ -3655,8 +3808,8 @@
     const manualOn = !!pd.useCustom;
     out += '<div class="ldManualBox' + (manualOn ? ' ldSelected' : '') + '">'
       + '<div class="ldManualHead" data-action="plan-select-custom">'
-      + '<input type="radio" name="ldPlanPick" ' + (manualOn ? 'checked' : '') + ' readonly>'
-      + '<span>직접 입력</span>'
+      + '<input type="radio" class="ldPlanRadio" name="ldPlanPick" ' + (manualOn ? 'checked' : '') + ' readonly>'
+      + '<span class="ldManualHeadLabel">직접 입력</span>'
       + '</div>'
       + '<textarea id="ldPlanCustom" class="ldArea" rows="3" placeholder="원하는 다음 턴 행동을 한 줄만 적어도 기저 부스터와 함께 고밀도로 실행돼요.">'
       + esc(pd.customText || '') + '</textarea>'
@@ -3918,7 +4071,7 @@
   function footerHtml() {
     if (state.tab === 'plan') {
       return '<div class="ldFooter">'
-        + '<div class="ldFootRow"><button class="ldPrimaryBtn" data-action="run-plan"' + (state.planBusy ? ' disabled' : '') + '>계획 짜기</button></div>'
+        + '<div class="ldFootRow"><button class="ldPrimaryBtn" data-action="run-plan"' + (state.planBusy ? ' disabled' : '') + '>다음 턴 계획 짜기</button></div>'
         + '</div>';
     }
     if (state.tab === 'guideline') {
@@ -4132,6 +4285,7 @@
           if (state.env) {
             delete state.autoReadyRooms[state.env.room];
             await savePlan(state.env.room, state.planData);
+            syncRerollSnapSelection(state.env.room, state.planData);
           }
           render();
           break;
@@ -4144,6 +4298,7 @@
           if (state.env) {
             delete state.autoReadyRooms[state.env.room];
             await savePlan(state.env.room, state.planData);
+            syncRerollSnapSelection(state.env.room, state.planData);
           }
           render();
           const ta = document.getElementById('ldPlanCustom');
@@ -4546,11 +4701,24 @@
       }
       const slot = await slotOf(cur.charIdx, cur.chatIdx, cur.chat);
       if (!slot || !slot.room) return false;
+      const msgs = Array.isArray(cur.chat.message) ? cur.chat.message : [];
+      const lastValid = lastValidMsgOf(msgs);
       const turns = countTurns(cur.chat);
-      const li = lastInputOf(cur.chat.message);
+      const li = lastInputOf(msgs);
       const chatId = (li && li.chatId != null) ? li.chatId : null;
-      const sig = slot.room + '|' + turns + '|' + String(chatId || '');
+      const lastValidRole = lastValid ? String(lastValid.role || '') : '';
+      const lastValidId = (lastValid && lastValid.chatId != null) ? String(lastValid.chatId) : '';
+      const sig = slot.room + '|' + turns + '|' + String(chatId || '') + '|' + lastValidRole + '|' + lastValidId;
       if (!force && state.lastActiveSyncSig === sig) return false;
+
+      // 1) 이미 소비된 계획이 있는데 어시스턴트 응답(char)이 도착해 있으면 즉시 폐기 폴백
+      const curPlan = await loadPlan(slot.room);
+      if (lastValidRole === 'char' && (curPlan.consumedChatId || curPlan.consumedTurn > 0)) {
+        await discardConsumedPlan(slot.room, { skipActive: true, skipBtn: true });
+      }
+      // 2) 어시스턴트 아웃풋을 삭제해 직전 인풋 상태로 돌아왔다면 보존해 둔 직전 계획 1·2·3 전체 세트를 자동 복원
+      await maybeRestorePlanOnOutputRemoved(slot.room, cur.chat, { skipActive: true });
+
       await writeLdActive(slot.room, { turn: turns, chatId });
       state.lastActiveSyncSig = sig;
       return true;
@@ -4564,6 +4732,15 @@
     let ci = -1;
     try { ci = await api.getCurrentCharacterIndex(); } catch (e) { ci = -1; }
     if (Number.isInteger(ci) && ci >= 0) {
+      // AD 실측 원칙(v3.svelte.ts): mainDom 권한을 먼저 승인받은 뒤 ensureHooks(beforeRequest/output)를 등록해야
+      // 시작 직후 두 권한 확인창이 겹쳐 세션 권한이 거부되는 현상을 막을 수 있음
+      if (!state.rootPermAsked) {
+        const granted = await askRootPerm();
+        if (granted === false) {
+          state.permDeniedNotified = true;
+        }
+      }
+      if (rootPermPending) await rootPermPending;
       await ensureHooks();
       await syncCurrentRoomActive();
       if (state.settings.buttonEnabled) {
@@ -4580,6 +4757,11 @@
       try {
         const ci = await api.getCurrentCharacterIndex();
         if (Number.isInteger(ci) && ci >= 0) {
+          if (!state.rootPermAsked) {
+            const granted = await askRootPerm();
+            if (granted === false) state.permDeniedNotified = true;
+          }
+          if (rootPermPending) await rootPermPending;
           if (!state.replacerRegistered || !state.chatListenerRegistered) await ensureHooks();
           await syncCurrentRoomActive();
           if (state.settings.buttonEnabled) await mountOutputButton(false);
@@ -4601,8 +4783,9 @@
       try { await flushSetPending(true); } catch (e) { /* 무시 */ }
       dropSetDrafts();
       try { await unmountOutputButton(); } catch (e) { /* 무시 */ }
-      try { await api.removeRisuChatListener('output', onOutput); } catch (e) { /* 무시 */ }
-      try { await api.removeRisuReplacer('beforeRequest', onBeforeRequest); } catch (e) { /* 무시 */ }
+      try { if (typeof api.removeRisuScriptHandler === 'function') await api.removeRisuScriptHandler('output', onOutputScript); } catch (e) { /* 무시 */ }
+      try { if (typeof api.removeRisuChatListener === 'function') await api.removeRisuChatListener('output', onOutput); } catch (e) { /* 무시 */ }
+      try { if (typeof api.removeRisuReplacer === 'function') await api.removeRisuReplacer('beforeRequest', onBeforeRequest); } catch (e) { /* 무시 */ }
       try {
         if (state.uiButton && typeof api.unregisterUIPart === 'function') await api.unregisterUIPart(state.uiButton.id);
         if (state.uiSetting && typeof api.unregisterUIPart === 'function') await api.unregisterUIPart(state.uiSetting.id);
@@ -4684,6 +4867,8 @@
         hasLdDirective,
         reloadRoomState,
         discardConsumedPlan,
+        maybeRestorePlanOnOutputRemoved,
+        syncRerollSnapSelection,
         cancelPendingPlanGen,
         chatAnchorSig,
       },

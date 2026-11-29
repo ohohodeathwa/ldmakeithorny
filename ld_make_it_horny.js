@@ -4068,6 +4068,10 @@
         case 'go-settings':
           if (state.tab === 'settings') {
             state.tab = state.prevTab || 'plan';
+            if (state.tab === 'plan' && state.env && state.autoReadyRooms[state.env.room]) {
+              delete state.autoReadyRooms[state.env.room];
+              try { await mountOutputButton(true); } catch (e) { /* 무시 */ }
+            }
             render();
           } else {
             state.prevTab = state.tab;
@@ -4086,6 +4090,10 @@
           state.tab = state.prevTab || 'plan';
           state.confirmCleanup = null;
           state.bundleAsk = null;
+          if (state.tab === 'plan' && state.env && state.autoReadyRooms[state.env.room]) {
+            delete state.autoReadyRooms[state.env.room];
+            try { await mountOutputButton(true); } catch (e) { /* 무시 */ }
+          }
           render();
           break;
         case 'tab-go': {
@@ -4095,6 +4103,10 @@
           await flushPlanCustomDraft();
           state.tab = nextTab;
           state.prevTab = nextTab;
+          if (nextTab === 'plan' && state.env && state.autoReadyRooms[state.env.room]) {
+            delete state.autoReadyRooms[state.env.room];
+            try { await mountOutputButton(true); } catch (e) { /* 무시 */ }
+          }
           if (nextTab === 'lore' && state.env) {
             await refreshLoreTabData(state.env);
           }

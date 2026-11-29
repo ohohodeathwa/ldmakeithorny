@@ -3025,7 +3025,7 @@
     await reloadRoomState(env);
     if (env && state.autoReadyRooms[env.room]) {
       delete state.autoReadyRooms[env.room];
-      mountOutputButton(true).catch(() => {});
+      try { await mountOutputButton(true); } catch (e) { /* 무시 */ }
     }
     if (state.tab === 'settings') {
       dropSetDrafts();

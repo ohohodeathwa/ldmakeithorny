@@ -2041,8 +2041,7 @@
     const last = valid.length ? valid[valid.length - 1] : null;
     const lastRole = last ? String(last.role || '') : '';
     const lastId = (last && last.chatId != null) ? String(last.chatId) : '';
-    const lastHash = last ? hashStr(String(last.data || '')) : '0';
-    return valid.length + '|' + turns + '|' + lastRole + '|' + lastId + '|' + lastHash;
+    return valid.length + '|' + turns + '|' + lastRole + '|' + lastId;
   }
 
   async function readRoomChat(env) {

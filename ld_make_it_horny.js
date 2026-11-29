@@ -2179,9 +2179,8 @@
         state.planExpandedId = nextData.selectedId;
         state.briefCollapsed = false;
       }
-      if (auto) {
+      if (state.surface !== 'popover' || state.tab !== 'plan') {
         state.autoReadyRooms[room] = true;
-        await mountOutputButton(true);
       }
       return true;
     } catch (e) {
@@ -2196,6 +2195,7 @@
         state.planBusy = false;
         state.planBusyRoom = null;
         if (state.surface === 'popover') render();
+        try { await mountOutputButton(true); } catch (e) { /* 무시 */ }
       }
     }
   }

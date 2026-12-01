@@ -1,7 +1,7 @@
 //@name LD_make_it_horny
-//@display-name LD야 꼴리게 해봐 v1.0.2
+//@display-name LD야 꼴리게 해봐 v1.0.3
 //@api 3.0
-//@version 1.0.2
+//@version 1.0.3
 //@update-url https://raw.githubusercontent.com/ohohodeathwa/ldmakeithorny/main/ld_make_it_horny.js
 
 (async () => {
@@ -17,7 +17,7 @@
   // 상수 및 저장소 키 (광고 차단기 회피: UI/DOM/CSS/상태 식별자는 ld 접두만 사용)
   // ==========================================================================
 
-  const LD_VERSION = '1.0.2';
+  const LD_VERSION = '1.0.3';
 
   // LD 전용 저장소 키 (쓰기·삭제는 오직 ld_plugin: 접두어 키만 수행, storage.clear() 절대 금지)
   const LD_PREFIX = 'ld_plugin:';
@@ -80,6 +80,7 @@
   const PERM_DENIED_MSG = 'LD야 꼴리게 해봐: 메인 문서(main Document) 권한이 거부돼 있어요. 확인창이 다른 알림에 가려졌을 수 있어요. 페이지를 새로고침한 뒤 확인창에서 YES를 눌러 주세요.';
 
   const DEFAULT_SETTINGS = {
+    globalPaused: false,      // 전체 기본 일시정지 (false = LD야 다시 들어와[기본], true = LD는 잠깐 나가있어)
     modelMode: 'model',       // 'model' = 메인 / 'otherAx' = 보조
     buttonEnabled: true,      // 아웃풋 하단 💖 LD 고정 버튼 표시
     planAuto: false,          // 매 턴마다 LD 계획을 자동으로 받기
@@ -340,7 +341,8 @@
     // LD 계획 탭
     planData: null,           // { v: 1, briefing, plans: [{ id, label, title, body, isDefault }], selectedId, customText, useCustom, turnAt, consumedChatId, consumedTurn, updatedAt }
     paused: false,            // 현재 열린 채팅방 일시정지 여부 (기본 false = 상시 작동)
-    pausedRooms: {},          // { [room]: true } 채팅방별 일시정지 메모리 캐시
+    pauseMode: 'active',      // 'active' | 'active-room' | 'room' | 'global'
+    pausedRooms: {},          // { [room]: boolean } 채팅방별 일시정지 메모리 캐시
     planBusy: false,
     planBusyRoom: null,
     planGenSeq: 0,            // 계획 생성 호출 세대 번호 (도중 리롤/메시지 삭제/새 호출 시 이전 호출 무효화)
@@ -1201,35 +1203,57 @@
     }
   }
 
-  async function loadPaused(room) {
-    if (!room || !state.storage) return false;
+  async function loadPauseState(room) {
+    const gp = !!(state.settings && state.settings.globalPaused);
+    if (!room || !state.storage) {
+      return { paused: gp, mode: gp ? 'global' : 'active' };
+    }
     const d = await state.storage.getItem(PAUSE_PREFIX + room);
-    const on = !!(d && typeof d === 'object' && d.paused === true);
-    if (on) state.pausedRooms[room] = true;
-    else delete state.pausedRooms[room];
-    if (state.env && state.env.room === room) state.paused = on;
-    return on;
+    let paused = gp;
+    let mode = gp ? 'global' : 'active';
+    if (d && typeof d === 'object' && typeof d.paused === 'boolean') {
+      paused = d.paused;
+      if (paused) mode = gp ? 'global' : 'room';
+      else mode = gp ? 'active-room' : 'active';
+    }
+    state.pausedRooms[room] = paused;
+    if (state.env && state.env.room === room) {
+      state.paused = paused;
+      state.pauseMode = mode;
+    }
+    return { paused, mode };
+  }
+
+  async function loadPaused(room) {
+    const st = await loadPauseState(room);
+    return st.paused;
   }
 
   async function savePaused(room, paused, opts) {
     if (!room || !state.storage) return false;
     const o = opts || {};
+    const gp = !!(state.settings && state.settings.globalPaused);
     const on = !!paused;
+    if (on === gp) {
+      // 전체 기본 상태와 같아지면 개별 채팅방 예외 키 제거
+      await state.storage.removeItem(PAUSE_PREFIX + room);
+    } else {
+      // 전체 끔 상태의 수동 켬(paused: false) 또는 전체 켬 상태의 수동 끔(paused: true)을 채팅방 단위로 기록
+      await state.storage.setItem(PAUSE_PREFIX + room, { v: 1, paused: on, updatedAt: Date.now() });
+    }
+    const mode = on ? (gp ? 'global' : 'room') : (gp ? 'active-room' : 'active');
+    state.pausedRooms[room] = on;
     if (on) {
-      await state.storage.setItem(PAUSE_PREFIX + room, { v: 1, paused: true, updatedAt: Date.now() });
-      state.pausedRooms[room] = true;
       // 일시정지 진입 시 돌고 있던 백그라운드 자동 계획 호출 취소 및 점등 해제
       const pendingGen = state.planGenByRoom[room];
       if (pendingGen && pendingGen.auto) {
         cancelPendingPlanGen(room);
       }
       delete state.autoReadyRooms[room];
-    } else {
-      await state.storage.removeItem(PAUSE_PREFIX + room);
-      delete state.pausedRooms[room];
     }
     if (state.env && state.env.room === room) {
       state.paused = on;
+      state.pauseMode = mode;
     }
     if (!o.skipActive) {
       await touchLdActive(room);
@@ -1240,14 +1264,61 @@
     return on;
   }
 
-  // 해골물 방지: 일시정지 상태에서 유저가 계획을 짜거나 선택/직접 입력하면 자동으로 일시정지를 즉시 해제
+  // 전체 일시정지 전환 (LD는 잠깐 나가있어 ↔ LD야 다시 들어와): 누르는 순간 모든 채팅방에 일괄 적용
+  async function setGlobalPaused(globalPaused, opts) {
+    const o = opts || {};
+    const next = !!globalPaused;
+    state.settings.globalPaused = next;
+    await saveSettings();
+    try {
+      const keys = await state.storage.keys();
+      for (const k of keys) {
+        if (k.indexOf(PAUSE_PREFIX) === 0) {
+          await state.storage.removeItem(k);
+        } else if (next && k.indexOf(ACTIVE_PREFIX) === 0) {
+          await state.storage.removeItem(k);
+        }
+      }
+    } catch (e) {
+      console.warn('[LD] 전체 일시정지 전환 정리 실패', e);
+    }
+    state.pausedRooms = {};
+    if (next) {
+      for (const r of Object.keys(state.planGenByRoom)) {
+        if (state.planGenByRoom[r] && state.planGenByRoom[r].auto) {
+          cancelPendingPlanGen(r);
+        }
+      }
+      state.autoReadyRooms = {};
+    }
+    state.paused = next;
+    state.pauseMode = next ? 'global' : 'active';
+    if (state.env && state.env.room) {
+      state.pausedRooms[state.env.room] = next;
+      await writeLdActive(state.env.room, {
+        turn: state.env.turns,
+        plan: state.planData,
+        guidelineText: state.guidelineText,
+        paused: next,
+      });
+    }
+    state.lastActiveSyncSig = null;
+    if (!o.skipBtn) {
+      try { await mountOutputButton(true); } catch (e) { /* 무시 */ }
+    }
+    return next;
+  }
+
+  // 해골물 방지: 일시정지 상태(전체 나가있음 포함)에서 유저가 계획을 짜거나 선택/직접 입력하면 해당 채팅방의 일시정지를 즉시 해제
   async function autoResumeIfPaused(room, opts) {
     if (!room) return false;
-    const wasPaused = (state.env && state.env.room === room) ? !!state.paused : await loadPaused(room);
-    if (!wasPaused) return false;
+    const st = await loadPauseState(room);
+    if (!st.paused) return false;
     await savePaused(room, false, opts);
     if (!(opts && opts.silent) && state.surface === 'popover') {
-      toast('LD 일시정지가 해제되어 다음 턴부터 작동해요.');
+      toast(st.mode === 'global'
+        ? '이 채팅방만 LD가 켜졌어요. 다음 턴부터 작동해요.'
+        : 'LD 일시정지가 해제되어 다음 턴부터 작동해요.');
     }
     return true;
   }
@@ -2939,7 +3010,9 @@
       } catch (e) { roomKey = null; }
       if (!roomKey && state.env) roomKey = state.env.room;
 
-      const isPaused = !!(roomKey && (state.pausedRooms[roomKey] || await loadPaused(roomKey)));
+      const isPaused = !!(roomKey && (Object.prototype.hasOwnProperty.call(state.pausedRooms, roomKey)
+        ? state.pausedRooms[roomKey]
+        : await loadPaused(roomKey)));
       const isBusy = !!(roomKey && !isPaused && state.planBusy && state.planBusyRoom === roomKey);
       const hasDot = !!(roomKey && !isPaused && !isBusy && state.autoReadyRooms[roomKey]);
 
@@ -3211,7 +3284,8 @@
   async function reloadRoomState(env) {
     if (!env) {
       state.planData = emptyPlanData();
-      state.paused = false;
+      state.paused = !!(state.settings && state.settings.globalPaused);
+      state.pauseMode = state.paused ? 'global' : 'active';
       state.guidelineText = '';
       state.loreItems = [];
       state.loreChecked = [];
@@ -3231,7 +3305,9 @@
       await maybeRestorePlanOnOutputRemoved(env.room, chat, { skipActive: true, silent: true });
     }
     state.planData = await loadPlan(env.room);
-    state.paused = await loadPaused(env.room);
+    const pst = await loadPauseState(env.room);
+    state.paused = pst.paused;
+    state.pauseMode = pst.mode;
     state.guidelineText = await loadGuideline(env.room);
     state.loreChecked = await loadLorePick(env.room);
     await loadPresets();
@@ -3531,7 +3607,9 @@
       await loadSettings();
       await ensureDefaultGuidelineStored();
       dropSetDrafts();
+      state.pausedRooms = {};
       await reloadRoomState(state.env);
+      try { await mountOutputButton(true); } catch (e) { /* 무시 */ }
       // 가져오기 직후 사본 삭제 인라인 확인 창 즉시 제공
       state.bundleAsk = { kind: 'after-load', wrote };
       note = '기기 저장소로 ' + wrote + '개 항목을 가져왔어요.';
@@ -3618,8 +3696,10 @@
     }
 
     if (state.env && cleanupRoomMatch(scope, state.env.room)) {
+      const gp = !!(state.settings && state.settings.globalPaused);
       state.planData = emptyPlanData();
-      state.paused = false;
+      state.paused = gp;
+      state.pauseMode = gp ? 'global' : 'active';
       state.guidelineText = '';
       state.guidelineComment = '';
       state.loreChecked = [];
@@ -3630,6 +3710,7 @@
     for (const r of Object.keys(state.pausedRooms)) {
       if (cleanupRoomMatch(scope, r)) delete state.pausedRooms[r];
     }
+    try { await mountOutputButton(true); } catch (e) { /* 무시 */ }
     state.confirmCleanup = null;
     state.cleanupIncludePresets = false;
     render();
@@ -3678,8 +3759,21 @@
     .ldTitle { font-size: 13.5px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1 1 auto; min-width: 0; }
     .ldCardTag { font-size: 11px; font-weight: 600; color: var(--ldAccentText); }
     .ldRoomBar {
+      display: flex; align-items: center; justify-content: space-between; gap: 6px;
       font-size: 11px; color: var(--ldSub); padding-left: 24px;
-      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .ldRoomTxt {
+      min-width: 0; flex: 1 1 auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .ldStateChip {
+      flex: 0 0 auto; font-size: 10.5px; font-weight: 700; padding: 1px 7px;
+      border-radius: 999px; white-space: nowrap; line-height: 1.35;
+    }
+    .ldStateChip.ldStateOn {
+      background: var(--ldAccentSoft); color: var(--ldAccentText); border: 1px solid var(--ldBorder);
+    }
+    .ldStateChip.ldStateOff {
+      background: transparent; color: var(--ldSub); border: 1px dashed var(--ldBorder);
     }
     .ldIconBtn {
       border: 1px solid var(--ldBorder); background: var(--ldBtnBg); color: inherit;
@@ -3703,13 +3797,15 @@
       border: 1px solid var(--ldBorder); background: var(--ldBtnBg); color: var(--ldSub);
       border-radius: 999px; padding: 3px 9px; font-size: 11px; font-weight: 600; cursor: pointer; white-space: nowrap;
     }
-    .ldPauseBtn.ldPaused {
-      border-style: dashed; border-color: var(--ldAccentText); background: var(--ldAccentSoft); color: var(--ldAccentText); font-weight: 700;
+    .ldPauseBtn.ldResumeBtn {
+      border-color: var(--ldAccent); background: var(--ldAccent); color: #fff; font-weight: 700;
     }
-    .ldPauseBanner {
-      display: flex; align-items: center; justify-content: space-between; gap: 8px;
-      padding: 7px 9px; border-radius: 10px; border: 1px dashed var(--ldAccentText);
-      background: var(--ldAccentSoft); font-size: 11.5px; line-height: 1.45;
+    .ldGlobalPauseBtn {
+      width: 100%; border: 1px solid var(--ldBorder); background: var(--ldBtnBg); color: inherit;
+      border-radius: 9px; padding: 7px 10px; font-size: 12px; font-weight: 700; cursor: pointer;
+    }
+    .ldGlobalPauseBtn.ldAccent {
+      border-color: var(--ldAccent); background: var(--ldAccent); color: #fff;
     }
     .ldSetBar { display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-bottom: 1px solid var(--ldBorder); flex: 0 0 auto; background: var(--ldCard); }
     .ldSetBarTitle { flex: 1; text-align: center; font-weight: 700; font-size: 13px; }
@@ -3830,6 +3926,25 @@
     `;
   }
 
+  function roomStateChipHtml() {
+    const mode = state.pauseMode || (state.paused ? (state.settings.globalPaused ? 'global' : 'room') : 'active');
+    if (!state.env) {
+      return state.settings.globalPaused
+        ? '<span class="ldStateChip ldStateOff" data-ld-state="global">💤 전체 나가있음</span>'
+        : '';
+    }
+    if (mode === 'global') {
+      return '<span class="ldStateChip ldStateOff" data-ld-state="global" title="LD는 잠깐 나가있어(전체 일시정지) 상태라 모든 채팅방이 정지 중이에요">💤 전체 나가있음</span>';
+    }
+    if (mode === 'room') {
+      return '<span class="ldStateChip ldStateOff" data-ld-state="room" title="이 채팅방만 수동으로 일시정지 중이에요">💤 이 방 정지</span>';
+    }
+    if (mode === 'active-room') {
+      return '<span class="ldStateChip ldStateOn" data-ld-state="active-room" title="전체는 나가있지만 이 채팅방만 수동으로 켜져 작동 중이에요">● 이 방 작동 중</span>';
+    }
+    return '<span class="ldStateChip ldStateOn" data-ld-state="active" title="이 채팅방에서 LD가 정상 작동 중이에요">● 작동 중</span>';
+  }
+
   function headerHtml() {
     const dark = state.settings.theme === 'dark';
     const inSettings = state.tab === 'settings';
@@ -3837,7 +3952,10 @@
     const roomTxt = env ? env.roomLabel : '열린 채팅방 없음';
     const pinN = (state.loreChecked || []).length;
     const ldTag = (env && env.isLdCard) ? '<span class="ldCardTag"> · 감독님 바로 옆💖</span>' : '';
-    const roomSub = '<div class="ldRoomBar">📍 ' + esc(roomTxt) + (pinN ? ' · 수동 고정 ' + pinN + '건' : '') + ldTag + '</div>';
+    const roomSub = '<div class="ldRoomBar">'
+      + '<span class="ldRoomTxt">📍 ' + esc(roomTxt) + (pinN ? ' · 수동 고정 ' + pinN + '건' : '') + ldTag + '</span>'
+      + roomStateChipHtml()
+      + '</div>';
     return '<div class="ldHeader">'
       + '<div class="ldHeaderTop">'
       + '<span class="ldGrip" data-drag="1" title="잡고 옮길 수 있어요">≡</span>'
@@ -3863,10 +3981,13 @@
       + '" data-action="tab-go" data-tab="' + id + '">' + label + '</button>';
     const pinCount = (state.loreChecked && state.loreChecked.length) ? (' ' + state.loreChecked.length) : '';
     const paused = !!state.paused;
+    const isGlobalOff = paused && state.pauseMode === 'global';
     const pauseBtn = state.env
-      ? '<button class="ldPauseBtn' + (paused ? ' ldPaused' : '') + '" data-action="toggle-pause" title="'
-        + (paused ? '일시정지를 풀고 이 채팅방에서 LD를 다시 작동시켜요' : '이 채팅방에서 LD 성적 인력 주입을 잠시 멈춰요') + '">'
-        + (paused ? '💤 LD 일시정지 중' : '⏸ 일시정지') + '</button>'
+      ? '<button class="ldPauseBtn' + (paused ? ' ldResumeBtn' : '') + '" data-action="toggle-pause" title="'
+        + (paused
+          ? (isGlobalOff ? '전체는 나가있지만 이 채팅방만 LD를 켜서 작동시켜요' : '이 채팅방에서 LD를 다시 작동시켜요')
+          : '이 채팅방에서 LD 성적 인력 주입을 잠시 멈춰요') + '">'
+        + (paused ? (isGlobalOff ? '▶ 이 방 켜기' : '▶ 켜기') : '⏸ 일시정지') + '</button>'
       : '';
     return '<div class="ldGnb">'
       + tabBtn('plan', 'LD 계획')
@@ -3877,17 +3998,9 @@
       + '</div>';
   }
 
-  function pauseBannerHtml() {
-    if (!state.env || !state.paused) return '';
-    return '<div class="ldPauseBanner">'
-      + '<span>💤 지금 이 채팅방은 일시정지 중이에요. 성적 인력이 주입되지 않으며, 계획을 짜거나 고르면 자동으로 다시 켜져요.</span>'
-      + '<button class="ldBtn ldAccent" data-action="resume-pause">▶ 켜기</button>'
-      + '</div>';
-  }
-
   function planTabHtml() {
     const pd = state.planData || emptyPlanData();
-    let out = pauseBannerHtml();
+    let out = '';
     if (state.planErr) out += '<div class="ldErr">' + esc(state.planErr) + '</div>';
     if (state.planBusy && (!state.env || state.planBusyRoom === state.env.room)) {
       out += '<div class="ldPending">LD가 다음 턴 연출 계획을 짜고 있어요…</div>';
@@ -3938,7 +4051,7 @@
 
   function guidelineTabHtml() {
     const curPreset = state.presets.find((p) => p.id === state.selectedPresetId) || null;
-    let out = pauseBannerHtml();
+    let out = '';
 
     // 상단 프리셋 바 (기기 로컬 저장소 플러그인 공용)
     out += '<div class="ldPresetBar">'
@@ -4028,8 +4141,7 @@
     });
 
     const m = state.loreMeta || {};
-    let out = pauseBannerHtml()
-      + '<div class="ldLoreTop">'
+    let out = '<div class="ldLoreTop">'
       + '<div class="ldLoreAlwaysBar">항시 기본 참조: 디스크립션' + (m.descLen ? '' : '(빔)') + ' · 글노덮' + (m.gnoteLen ? '' : '(빔)') + ' · 작가의 노트' + (m.anoteLen ? '' : '(빔)') + '</div>'
       + '<div class="ldLoreBar">'
       + '<input id="ldLoreQuery" class="ldIn" placeholder="이름·키·내용 키워드 검색" value="' + esc(state.loreQuery || '') + '">'
@@ -4145,7 +4257,17 @@
         + '</div>';
     }
 
-    return '<div class="ldSetSec">기본 설정</div>'
+    const globalPaused = !!s.globalPaused;
+    return '<div class="ldSetSec">전체 작동 상태</div>'
+      + '<div class="ldSetBlock">'
+      + '<div class="ldSetRow"><span>전체 기본 상태</span><strong>' + (globalPaused ? '💤 전체 나가있음' : '💖 작동 중 (기본)') + '</strong></div>'
+      + '<button class="ldGlobalPauseBtn' + (globalPaused ? ' ldAccent' : '') + '" data-action="toggle-global-pause">'
+      + (globalPaused ? '💖 LD야 다시 들어와 (전체 켜기)' : '🚪 LD는 잠깐 나가있어 (전체 일시정지)')
+      + '</button>'
+      + '<div class="ldSetNote">누르는 순간 모든 채팅방에 적용돼요. 나가있어 상태에서도 원하는 채팅방에서 [▶ 이 방 켜기]나 계획을 누르면 그 채팅방만 따로 작동해요.</div>'
+      + '</div>'
+
+      + '<div class="ldSetSec">기본 설정</div>'
       + '<div class="ldSetBlock">'
       + '<div class="ldSetRow"><label>계획 받기 모델</label><select id="ldSetModel" class="ldSel" style="flex:0 0 auto;width:110px">'
       + '<option value="model"' + (s.modelMode === 'model' ? ' selected' : '') + '>메인 모델</option>'
@@ -4393,22 +4515,43 @@
           render();
           break;
         }
-        // 일시정지 토글 & 재개 (해골물 방지: 계획 선택/직접 입력 시 자동 해제)
+        // 전체 일시정지 전환 (LD는 잠깐 나가있어 ↔ LD야 다시 들어와)
+        case 'toggle-global-pause': {
+          await flushGuidelineDraft();
+          await flushPlanCustomDraft();
+          const nextGlobal = !state.settings.globalPaused;
+          await setGlobalPaused(nextGlobal);
+          render();
+          if (onSettings()) showSetSaved();
+          toast(nextGlobal
+            ? '모든 채팅방에서 LD가 잠깐 나가 있어요. 필요한 방에서만 따로 켤 수 있어요.'
+            : 'LD가 모든 채팅방으로 다시 들어왔어요.');
+          break;
+        }
+        // 채팅방 단위 일시정지 토글 & 재개 (해골물 방지: 계획 선택/직접 입력 시 자동 해제)
         case 'toggle-pause': {
           if (!state.env) break;
           await flushGuidelineDraft();
           await flushPlanCustomDraft();
+          const prevMode = state.pauseMode;
           const nextPaused = !state.paused;
           await savePaused(state.env.room, nextPaused);
           render();
-          toast(nextPaused ? '이 채팅방에서 LD를 일시정지했어요.' : 'LD 일시정지를 해제했어요. 다음 턴부터 작동해요.');
+          toast(nextPaused
+            ? '이 채팅방에서 LD를 일시정지했어요.'
+            : (prevMode === 'global'
+              ? '이 채팅방만 LD가 켜졌어요. 다음 턴부터 작동해요.'
+              : 'LD 일시정지를 해제했어요. 다음 턴부터 작동해요.'));
           break;
         }
         case 'resume-pause': {
           if (!state.env) break;
+          const prevMode = state.pauseMode;
           await savePaused(state.env.room, false);
           render();
-          toast('LD 일시정지를 해제했어요. 다음 턴부터 작동해요.');
+          toast(prevMode === 'global'
+            ? '이 채팅방만 LD가 켜졌어요. 다음 턴부터 작동해요.'
+            : 'LD 일시정지를 해제했어요. 다음 턴부터 작동해요.');
           break;
         }
         // LD 계획 탭
@@ -4994,8 +5137,10 @@
         loadPlan,
         saveLorePick,
         loadLorePick,
+        loadPauseState,
         loadPaused,
         savePaused,
+        setGlobalPaused,
         autoResumeIfPaused,
         loadPresets,
         savePresets,

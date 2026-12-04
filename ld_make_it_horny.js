@@ -1,7 +1,7 @@
 //@name LD_make_it_horny
-//@display-name LD야 꼴리게 해봐 v1.0.3
+//@display-name LD야 꼴리게 해봐 v1.1.0
 //@api 3.0
-//@version 1.0.3
+//@version 1.1.0
 //@update-url https://raw.githubusercontent.com/ohohodeathwa/ldmakeithorny/main/ld_make_it_horny.js
 
 (async () => {
@@ -17,7 +17,7 @@
   // 상수 및 저장소 키 (광고 차단기 회피: UI/DOM/CSS/상태 식별자는 ld 접두만 사용)
   // ==========================================================================
 
-  const LD_VERSION = '1.0.3';
+  const LD_VERSION = '1.1.0';
 
   // LD 전용 저장소 키 (쓰기·삭제는 오직 ld_plugin: 접두어 키만 수행, storage.clear() 절대 금지)
   const LD_PREFIX = 'ld_plugin:';
@@ -91,6 +91,7 @@
     cardLinkCount: 15,        // LD 봇에 전할 기억 개수 (5~50)
     personaOverride: '',      // LD에게 추가 요청사항
     moduleOff: {},            // 모듈 참조 설정 { [moduleId]: true }
+    varOpen: {},              // 카드별 수동 참조 포함 채팅 변수 { [chaId]: string[] }
     theme: 'light',           // 'light' | 'dark'
     miniPos: null,            // { left, bottom, floor }
   };
@@ -318,7 +319,7 @@
     env: null,                // { charIdx, chatIdx, chaId, charName, chatName, room, roomLabel, isLdCard, turns }
     roomSig: null,
     surface: 'none',          // 'none' | 'popover'
-    tab: 'plan',              // 'plan' | 'guideline' | 'lore' | 'settings'
+    tab: 'plan',              // 'plan' | 'guideline' | 'lore' | 'settings' | 'vars'
     prevTab: 'plan',
     shown: false,
     frame: null,
@@ -377,8 +378,11 @@
     loreLoadedRoom: null,
     loreMeta: { descLen: 0, gnoteLen: 0, anoteLen: 0 },
 
-    // 설정 화면
+    // 설정 화면 & 채팅 변수 화면
     activeModules: null,
+    varView: null,
+    varReport: null,
+    varsFrom: 'settings',
     setDraft: {},
     personaDraft: null,
     setSavedUntil: 0,
@@ -511,6 +515,15 @@
     return ts ? new Date(ts).toLocaleString() : '시각 기록 없음';
   }
 
+  function fmtN(n) {
+    return Number(n || 0).toLocaleString('en-US');
+  }
+
+  function fmtK(n) {
+    n = n || 0;
+    return n >= 1000 ? (n / 1000).toFixed(1) + 'K' : String(n);
+  }
+
   function memoDate(ts) {
     const d = new Date(ts || Date.now());
     return String(d.getMonth() + 1).padStart(2, '0') + '/' + String(d.getDate()).padStart(2, '0');
@@ -545,6 +558,11 @@
     return String(text || '')
       .replace(/<(thoughts|thinking|think|reasoning|preventing_repetition)\b[^>]*>[\s\S]*?<\/\1>/gi, '')
       .replace(/\[LBDATA START\][\s\S]*?\[LBDATA END\]/g, '')
+      .replace(/<GigaTrans\b[^>]*>[\s\S]*?<\/GigaTrans>/gi, '')
+      .replace(/<GT-(?:SEP|CTRL)\b[^>]*>/gi, '')
+      .replace(/<lb-xnai\b[^>]*\/>/gi, '')
+      .replace(/<lb-xnai\b[^>]*>[\s\S]*?<\/lb-xnai>/gi, '')
+      .replace(/<!\-\-\s*yumi-tr\b[\s\S]*?\-\->/gi, '')
       .replace(/\n{3,}/g, '\n\n')
       .trim();
   }
@@ -1056,6 +1074,9 @@
     if (!state.settings.moduleOff || typeof state.settings.moduleOff !== 'object') {
       state.settings.moduleOff = {};
     }
+    if (!state.settings.varOpen || typeof state.settings.varOpen !== 'object') {
+      state.settings.varOpen = {};
+    }
   }
 
   async function saveSettings() {
@@ -1508,6 +1529,21 @@
     return 'User';
   }
 
+  // v1.1.0 리스 엔진이 켜지 않는 로어북 항목 판정 (카드 · 채팅 · 모듈 공통)
+  // ① 키 없음 + 상시 활성화 꺼짐 (lb.extra · asset maid data 등) ② 첫머리 @@ 장식 중 @@dont_activate가 마지막으로 걸림
+  function loreDormant(e) {
+    if (!e || e.mode === 'folder') return false;
+    if (e.alwaysActive !== true && !String(e.key || '').trim()) return true;
+    let off = false;
+    for (const raw of String(e.content || '').trim().split('\n')) {
+      const line = raw.trim();
+      if (line.slice(0, 2) !== '@@') break;
+      const word = line.slice(2).split(' ')[0];
+      if (word === 'dont_activate') off = true; else if (word === 'activate') off = false;
+    }
+    return off;
+  }
+
   function activeModuleList(db, char, chat) {
     if (!db || !Array.isArray(db.modules)) return [];
     const where = {};
@@ -1531,7 +1567,8 @@
         name: m.name || '(이름 없는 모듈)',
         where: hit.join(' · '),
         lore,
-        loreCount: lore.filter((e) => e && e.mode !== 'folder' && e.content && (e.alwaysActive || String(e.key || '').trim())).length,
+        trigger: Array.isArray(m.trigger) ? m.trigger : [],
+        loreCount: lore.filter((e) => e && e.mode !== 'folder' && e.content && !loreDormant(e)).length,
       });
     }
     return list;
@@ -1599,9 +1636,10 @@
 
   function evalLoreActivation(entry, windowText) {
     if (!entry || entry.mode === 'folder') return 'none';
+    if (loreDormant(entry)) return 'hidden'; // 키 없는 비활성 항목 또는 첫머리 @@dont_activate 숨김
     if (entry.alwaysActive === true) return 'always'; // 📌 상시 활성
     const key = String(entry.key || '').trim();
-    if (!key) return 'hidden'; // 키 없는 비활성 항목
+    if (!key) return 'hidden';
     if (!windowText) return 'inactive';
     const hit1 = matchKeyList(key, windowText, !!entry.useRegex);
     if (!hit1) return 'inactive';
@@ -1759,6 +1797,331 @@
   }
 
   // ==========================================================================
+  // v1.1.0 더스크 아틀리에 기억 읽기 · 채팅 변수 6단계 판정 · 그룹 채팅 · 채팅 변수 메뉴 도우미
+  // ==========================================================================
+
+  // ==LD_DUSK_BEGIN==
+  // 더스크 아틀리에 공용 연동 규약(pluginStorage 키 3개만 사용: da_interop:dusk 읽기 · da_interop:call:<id> 쓰기 · da_interop:reply:<id> 읽기)
+  // 키 목록 스캔 및 삭제 없음 · memory.block 읽기 전용 · text 칸만 사용 · 8초 대기 · 0.3초 간격 · 무응답 시 1분 쉼
+  const DUSK_INFO_KEY = 'da_interop:dusk';
+  const DUSK_CALL_KEY = 'da_interop:call:';
+  const DUSK_REPLY_KEY = 'da_interop:reply:';
+  const DUSK_ID = 'ld-make-it-horny';
+  const DUSK_METHOD = 'memory.block';
+  const DUSK_WAIT_MS = 8000;
+  const DUSK_STEP_MS = 300;
+  const DUSK_QUIET_MS = 60000;
+  let duskChain = Promise.resolve();
+  let duskQuietUntil = 0;
+
+  async function duskGet(ps, key) {
+    try {
+      const v = await ps.getItem(key);
+      return (v == null || v === '') ? null : (typeof v === 'string' ? JSON.parse(v) : v);
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function duskLinesOf(result) {
+    const text = (result && typeof result.text === 'string') ? result.text : '';
+    return text.split('\n').map((l) => l.replace(/\s+$/, '')).filter((l) => l.trim());
+  }
+
+  async function duskMemoryOnce() {
+    const ps = api && api.pluginStorage;
+    if (!ps || typeof ps.getItem !== 'function' || typeof ps.setItem !== 'function') return [];
+    if (Date.now() < duskQuietUntil) return [];
+    const info = await duskGet(ps, DUSK_INFO_KEY);
+    const methods = (info && Array.isArray(info.methods)) ? info.methods : [];
+    if (!methods.some((m) => (m && typeof m === 'object' ? m.name : m) === DUSK_METHOD)) return [];
+    const lastCall = await duskGet(ps, DUSK_CALL_KEY + DUSK_ID);
+    const lastReply = await duskGet(ps, DUSK_REPLY_KEY + DUSK_ID);
+    const rev = Math.max(Number(lastCall && lastCall.rev) || 0, Number(lastReply && lastReply.rev) || 0) + 1;
+    await ps.setItem(DUSK_CALL_KEY + DUSK_ID, JSON.stringify({ rev, method: DUSK_METHOD, params: null, at: Date.now() }));
+    const end = Date.now() + DUSK_WAIT_MS;
+    while (Date.now() < end) {
+      const r = await duskGet(ps, DUSK_REPLY_KEY + DUSK_ID);
+      if (r && Number(r.rev) >= rev) {
+        if (Number(r.rev) !== rev || !r.ok) {
+          console.warn('[LD] 더스크 기억을 읽지 못함: 이번 자료에는 넣지 않습니다.', r.error || 'superseded');
+          return [];
+        }
+        return duskLinesOf(r.result);
+      }
+      await new Promise((res) => setTimeout(res, DUSK_STEP_MS));
+    }
+    duskQuietUntil = Date.now() + DUSK_QUIET_MS;
+    console.warn('[LD] 더스크가 기다리는 시간 안에 답하지 않음(허용 확인 전이거나 꺼져 있음): 이번 자료에는 넣지 않고 1분 동안 다시 부르지 않습니다.');
+    return [];
+  }
+
+  function duskMemoryLines() {
+    const run = duskChain.then(() => duskMemoryOnce(), () => duskMemoryOnce());
+    duskChain = run.catch(() => []);
+    return run.catch((e) => {
+      console.warn('[LD] 더스크 기억을 읽지 못함: 이번 자료에는 넣지 않습니다.', e);
+      return [];
+    });
+  }
+
+  async function duskSameChat(env) {
+    try {
+      return !!env && (await api.getCurrentCharacterIndex()) === env.charIdx && (await api.getCurrentChatIndex()) === env.chatIdx;
+    } catch (e) {
+      return false;
+    }
+  }
+  // ==LD_DUSK_END==
+
+  // ==LD_VARS_BEGIN==
+  // v1.1.0 채팅 변수 6단계 판정 (외부 상태 비의존 순수 구역)
+  const LD_VARS_KNOWN_PLUGIN = /^(npc-manager_|__sr:|(__)?lb-|(__)?lightboard\.|__gt_|__yumi_tr\.)/;
+  const LD_VARS_SMALL = 100;
+  const LD_VARS_SMALL_COUNT = 30;
+  const LD_VARS_SMALL_TOTAL = 2000;
+  const LD_VARS_HUGE = 20000;
+  const LD_VARS_DEFAULT_NAMES = ["...","ad_fm","ad_trivia_view","alcohol","allergy","arr_n","bc_fm","beacon_darkwinter","beacon_grandport","beacon_hamelin","beacon_javafall","beacon_noose","beacon_portlouisfall","beacon_reunionfall","beacon_tamatave","bed_type","broke_jihwan","broke_jisoo","broke_narae","broke_seoyeon","broke_yoonseul","broke_yuna","ceasefire","credencia_rescued","cur_day","cur_event","cur_time","cw_fm","cw_input_injected","cw_lw","cw_pick_lw","cw_pick_uw","cw_pop_open","cw_prev_lw","cw_prev_uw","cw_uw","dir_jihwan","dir_jisoo","dir_narae","dir_seoyeon","dir_yoonseul","dir_yuna","dk_fm","dk_lang","electric","era","event_day","event_type","exposure_counters","exposure_level","fate_grenville","fired_diamond","fired_jet","fired_oil","heroine","house_score_text","ilv_fm","ilv_state","kk_fm","kk_lang","krd_map_open","lm_fm","loc_big","love_jihwan","love_jisoo","love_narae","love_seoyeon","love_yoonseul","love_yuna","map","map_marker","map_pending","maplbl_*","maplbl_friendly","maplbl_hostile","maplbl_neutral","married","me_days","me_err","me_mapkey","me_menu_head","me_menu_map","me_menu_txt","me_now","me_open","me_prod","me_recm_$1","me_sa","me_sb","me_sc","me_seen","me_trip","me_v4","me_v5","me_v6","me_va","me_vb","meas_led","menu_response","mode","nagi_affection_stage","nagi_couple","nagi_couple_emoji","nights","nsfw_mode","nsfw_mode_name","nsfw_rule_label","op_fm","outing_bento","outing_choice","outing_destination","outing_return_time","outside","pc_a_backdrop","pc_a_backdrop_etc","pc_a_career","pc_a_career_etc","pc_a_directing","pc_a_directing_etc","pc_a_distance","pc_a_distance_etc","pc_a_eroticism","pc_a_eroticism_etc","pc_a_framing","pc_a_framing_etc","pc_a_gaze","pc_a_gear","pc_a_gear_etc","pc_a_lighting","pc_a_lighting_etc","pc_a_retouch","pc_a_retouch_etc","pc_a_shooting","pc_a_shooting_etc","pc_a_sns","pc_a_sns_etc","pc_a_studio","pc_a_studio_etc","pc_a_theme","pc_a_theme_etc","pc_contact","pc_contact_etc","pc_done","pc_gender","pc_identity","pc_m_acceptance","pc_m_acceptance_etc","pc_m_affiliation","pc_m_affiliation_etc","pc_m_emergence","pc_m_emergence_etc","pc_m_eroticism","pc_m_eroticism_etc","pc_m_known","pc_m_signature","pc_m_sought","pc_m_sought_etc","pc_m_toclient","pc_m_towriter","pc_page","pc_persona","pc_place","pc_place_etc","pc_role","pc_rtab","pc_ship","pc_step","pc_work","pc_work_etc","pending_shot","port_$1","port_batavia","port_bombay","port_calcutta","port_capetown","port_goa","port_madagascar","port_madras","port_mocha","port_muscat","port_portlouis","port_reunion","port_trincomalee","port_zanzibar","ps_hook","ps_open","qm_endgame","qm_menu_text","qm_reign","qm_started","qm_ver_b","qm_ver_d","qm_ver_o","regular_tier_name","rel_jihwan","rel_jisoo","rel_narae","rel_seoyeon","rel_yoonseul","rel_yuna","req_tick","retro_done","retro_fix","retro_meas","rm_brief","rm_exit","rm_fm","rm_gender","rm_label","rm_lock","rm_move","rm_prev_now","rm_room_no","rm_started","rm_type","rng","saju_open","saju_txt","scenario_type","scene","school_year","sgy_fm","sgy_lang","sgy_pending_mode","sgy_pending_send","spot_lost","st_btn","st_fm","st_pending_send","st_phase","sui_affection_stage","sui_couple","sui_couple_emoji","target","time_hour","time_minute","timetable_full_html","timetable_today_html","tl_fm_text","tl_free","tl_on","tl_pick","track_n","trophy_c1","trophy_c10","trophy_c11","trophy_c12","trophy_c2","trophy_c3","trophy_c4","trophy_c5","trophy_c6","trophy_c7","trophy_c8","trophy_c9","trophy_count","trophy_has1","trophy_has10","trophy_has11","trophy_has12","trophy_has2","trophy_has3","trophy_has4","trophy_has5","trophy_has6","trophy_has7","trophy_has8","trophy_has9","trophy_more","trophy_ov1","trophy_ov10","trophy_ov11","trophy_ov12","trophy_ov2","trophy_ov3","trophy_ov4","trophy_ov5","trophy_ov6","trophy_ov7","trophy_ov8","trophy_ov9","trophy_s1","trophy_s10","trophy_s11","trophy_s12","trophy_s2","trophy_s3","trophy_s4","trophy_s5","trophy_s6","trophy_s7","trophy_s8","trophy_s9","trophy_sN","trophy_t1","trophy_t10","trophy_t11","trophy_t12","trophy_t2","trophy_t3","trophy_t4","trophy_t5","trophy_t6","trophy_t7","trophy_t8","trophy_t9","vehicle","visit_month","weekday","yashoku_choice","yashoku_menu"];
+  const LD_VARS_DEFAULT_PREFIXES = ["ad_","arr_","bc_","beacon_","bed_","broke_","credencia_","cur_","cw_","dc_","dir_","dk_","dr_","event_","exposure_","fate_","fired_","house_","ilv_","kk_","krd_","lm_","loc_","love_","map_","maplbl_","me_","meas_","menu_","nagi_","nsfw_","op_","outing_","pc_","pending_","port_","ps_","qm_","regular_","rel_","req_","retro_","rm_","saju_","scenario_","school_","sgy_","spot_","st_","sui_","time_","timetable_","tl0_","tl_","track_","trophy_","trophy_c","trophy_has","trophy_ov","trophy_s","trophy_t","visit_","yashoku_"];
+  const LD_VARS_DEFAULT_SET = new Set(LD_VARS_DEFAULT_NAMES);
+  const LD_VARS_SEPS = '_.:-';
+  const LD_VARS_WORD = /[A-Za-z0-9_\-]/;
+
+  function ssVarsParseDecl(text) {
+    const names = [];
+    const prefixes = [];
+    const re = /@ad-vars\s*:([^\n\r]*)/gi;
+    let m;
+    while ((m = re.exec(String(text || '')))) {
+      for (let tok of m[1].split(/[,\s]+/)) {
+        tok = tok.replace(/^[`'"]+/, '').replace(/[`'"]+$/, '').replace(/\]\]$/, '').trim();
+        if (!tok || /^-+$/.test(tok)) continue;
+        if (tok.charAt(tok.length - 1) === '_') { if (tok.length >= 3 && prefixes.indexOf(tok) < 0) prefixes.push(tok); }
+        else if (names.indexOf(tok) < 0) names.push(tok);
+      }
+    }
+    return { names, prefixes };
+  }
+
+  function ssVarsTriggerText(trigs) {
+    const out = [];
+    for (const t of Array.isArray(trigs) ? trigs : []) {
+      for (const ef of (t && Array.isArray(t.effect)) ? t.effect : []) {
+        if (!ef) continue;
+        if ((ef.type === 'triggerlua' || ef.type === 'triggercode') && typeof ef.code === 'string') out.push(ef.code);
+        else if (ef.type === 'v2Comment' && typeof ef.value === 'string') out.push(ef.value);
+      }
+    }
+    return out.join('\n');
+  }
+
+  const SS_VARS_SKIP_KEYS = new Set(['type', 'mode', 'flag', 'id']);
+  function ssVarsStrings(v, out, depth) {
+    if (v == null || depth > 12) return out;
+    if (typeof v === 'string') { out.push(v); return out; }
+    if (Array.isArray(v)) { for (const x of v) ssVarsStrings(x, out, depth + 1); return out; }
+    if (typeof v === 'object') { for (const k of Object.keys(v)) if (!SS_VARS_SKIP_KEYS.has(k)) ssVarsStrings(v[k], out, depth + 1); }
+    return out;
+  }
+
+  function ssVarsCardText(char) {
+    if (!char) return '';
+    const s = (v) => (typeof v === 'string' ? v : '');
+    const j = (v) => ssVarsStrings(v, [], 0).join('\n');
+    return [s(char.desc), s(char.replaceGlobalNote), s(char.postHistoryInstructions), s(char.systemPrompt), s(char.firstMessage),
+      j(char.alternateGreetings), s(char.exampleMessage), j(char.globalLore), j(char.customscript), j(char.triggerscript),
+      s(char.virtualscript), s(char.defaultVariables), s(char.backgroundHTML)].join('\n');
+  }
+
+  function ssVarsStateNames(luaText) {
+    const out = new Set();
+    const re = /\b(?:get|set)State(?:Changed)?\s*\(\s*[^,()]+,\s*(["'])([^"'\n]+)\1/g;
+    let m;
+    while ((m = re.exec(String(luaText || '')))) out.add(m[2]);
+    return out;
+  }
+
+  function ssVarsHas(text, name) {
+    if (!text || !name) return false;
+    let at = text.indexOf(name);
+    while (at >= 0) {
+      const a = at > 0 ? text.charAt(at - 1) : '';
+      const b = text.charAt(at + name.length);
+      if (!(a && LD_VARS_WORD.test(a)) && !(b && LD_VARS_WORD.test(b))) return true;
+      at = text.indexOf(name, at + 1);
+    }
+    return false;
+  }
+
+  function ssVarsPiece(name) {
+    let idx = -1;
+    for (const c of LD_VARS_SEPS) idx = Math.max(idx, name.lastIndexOf(c));
+    return idx >= 0 ? name.slice(0, idx + 1) : '';
+  }
+
+  function ssVarsSourceOf(name, ctx) {
+    const body = ctx.body || '';
+    if (ssVarsHas(body, name)) return 'card';
+    const piece = ssVarsPiece(name);
+    if (piece.length >= 3 && (body.indexOf('"' + piece) >= 0 || body.indexOf("'" + piece) >= 0 || body.indexOf('`' + piece) >= 0)) return 'card';
+    const bare = name.indexOf('__') === 0 ? name.slice(2) : '';
+    if (bare && ctx.stateNames && ctx.stateNames.has(bare)) return 'card';
+    const hasPre = (list) => list.some((p) => name.indexOf(p) === 0 || (bare && bare.indexOf(p) === 0));
+    if ((ctx.declNames && (ctx.declNames.has(name) || (bare && ctx.declNames.has(bare)))) || hasPre(ctx.declPrefixes || [])) return 'declared';
+    if (LD_VARS_DEFAULT_SET.has(name) || (bare && LD_VARS_DEFAULT_SET.has(bare)) || hasPre(LD_VARS_DEFAULT_PREFIXES)) return 'default';
+    return '';
+  }
+
+  function ssVarsBuildCtx(chars, modules, off, opened) {
+    const list = (Array.isArray(chars) ? chars : [chars]).filter(Boolean);
+    const body = list.map(ssVarsCardText).join('\n');
+    const luaText = list.map((c) => ssVarsTriggerText(c.triggerscript)).join('\n');
+    const declNames = new Set();
+    const declPrefixes = [];
+    const take = (txt) => {
+      const d = ssVarsParseDecl(txt);
+      d.names.forEach((n) => declNames.add(n));
+      d.prefixes.forEach((p) => { if (declPrefixes.indexOf(p) < 0) declPrefixes.push(p); });
+    };
+    take(luaText);
+    for (const m of Array.isArray(modules) ? modules : []) {
+      if (!m || (off && off[m.id])) continue;
+      take(ssVarsTriggerText(m.trigger));
+    }
+    return { body, stateNames: ssVarsStateNames(luaText), declNames, declPrefixes, opened: opened instanceof Set ? opened : new Set(opened || []) };
+  }
+
+  function ssVarsClassify(ss, ctx) {
+    const read = [];
+    const skipped = [];
+    const small = [];
+    const opened = (ctx && ctx.opened) || new Set();
+    let i = 0;
+    for (const [key, v] of Object.entries(ss || {})) {
+      const idx = i++;
+      const name = key.charAt(0) === '$' ? key.slice(1) : key;
+      const val = String(v);
+      const len = val.length;
+      if (opened.has(name)) { read.push({ idx, key, name, val, why: 'opened' }); continue; }
+      if (LD_VARS_KNOWN_PLUGIN.test(name)) { skipped.push({ idx, key, name, len, val, why: 'plugin' }); continue; }
+      if (len > LD_VARS_HUGE) { skipped.push({ idx, key, name, len, val, why: 'huge' }); continue; }
+      const src = ssVarsSourceOf(name, ctx || {});
+      if (src) { read.push({ idx, key, name, val, why: src }); continue; }
+      if (name.indexOf('__') !== 0 && len <= LD_VARS_SMALL) small.push({ idx, key, name, len, val });
+      else skipped.push({ idx, key, name, len, val, why: 'unknown' });
+    }
+    small.sort((a, b) => (a.len - b.len) || (a.idx - b.idx));
+    let n = 0;
+    let total = 0;
+    for (const c of small) {
+      if (n < LD_VARS_SMALL_COUNT && total + c.len <= LD_VARS_SMALL_TOTAL) { n++; total += c.len; read.push({ idx: c.idx, key: c.key, name: c.name, val: c.val, why: 'small' }); }
+      else skipped.push({ idx: c.idx, key: c.key, name: c.name, len: c.len, val: c.val, why: 'small-over' });
+    }
+    read.sort((a, b) => a.idx - b.idx);
+    skipped.sort((a, b) => a.idx - b.idx);
+    return { read, skipped };
+  }
+  // ==LD_VARS_END==
+
+  // ==LD_GROUP_BEGIN==
+  // v1.1.0 그룹 채팅 참여 카드 조회 (차례대로 반환 · 이번 세션 슬롯 캐시)
+  const GROUP_SCAN_MAX = 2000;
+  const groupSlotCache = new Map();
+  async function groupMembersOf(char) {
+    if (!char || char.type !== 'group' || !Array.isArray(char.characters) || !char.characters.length) return [];
+    if (!api || typeof api.getCharacterFromIndex !== 'function') return [];
+    const want = char.characters.map(String);
+    const found = new Map();
+    let stale = false;
+    for (const id of want) {
+      const at = groupSlotCache.get(id);
+      if (at == null || at < 0) continue;
+      let c = null;
+      try { c = await api.getCharacterFromIndex(at); } catch (e) { c = null; }
+      if (c && c.type !== 'group' && String(c.chaId) === id) found.set(id, c);
+      else { groupSlotCache.delete(id); stale = true; }
+    }
+    const need = want.filter((id) => !found.has(id) && (stale || groupSlotCache.get(id) !== -1));
+    if (need.length) {
+      let reachedEnd = false;
+      for (let i = 0; i < GROUP_SCAN_MAX && need.some((id) => !found.has(id)); i++) {
+        let c = null;
+        try { c = await api.getCharacterFromIndex(i); } catch (e) { break; }
+        if (!c) { reachedEnd = true; break; }
+        const id = String(c.chaId);
+        if (c.type !== 'group' && want.indexOf(id) >= 0 && !found.has(id)) { found.set(id, c); groupSlotCache.set(id, i); }
+      }
+      if (reachedEnd) for (const id of need) if (!found.has(id)) groupSlotCache.set(id, -1);
+    }
+    return want.map((id) => found.get(id)).filter(Boolean);
+  }
+  // ==LD_GROUP_END==
+
+  function varOpenOf(chaId) {
+    const m = state.settings.varOpen || {};
+    return (chaId && Array.isArray(m[chaId])) ? m[chaId] : [];
+  }
+
+  async function setVarOpen(chaId, name, on) {
+    if (!chaId || !name) return;
+    const m = Object.assign({}, state.settings.varOpen || {});
+    const list = (Array.isArray(m[chaId]) ? m[chaId] : []).filter((n) => n !== name);
+    if (on) list.push(name);
+    if (list.length) m[chaId] = list; else delete m[chaId];
+    state.settings.varOpen = m;
+    await saveSettings();
+  }
+
+  function varReportOf(vr, env) {
+    return {
+      room: env && env.room,
+      chaId: env && env.chaId,
+      at: Date.now(),
+      total: vr.read.length + vr.skipped.length,
+      read: vr.read.map((r) => ({ name: r.name, len: r.val.length, why: r.why, cut: false })),
+      skipped: vr.skipped.map((s) => ({
+        name: s.name,
+        len: s.len,
+        tok: estTokens('- ' + s.key + ' = ' + s.val),
+        head: s.val.slice(0, 30),
+        why: s.why,
+      })),
+    };
+  }
+
+  async function refreshVarView() {
+    const env = state.env;
+    if (!env) { state.varView = null; return; }
+    try {
+      const char = await api.getCharacter();
+      const chat = await api.getChatFromIndex(env.charIdx, env.chatIdx);
+      let mods = [];
+      try {
+        mods = activeModuleList(await api.getDatabase(['modules', 'enabledModules', 'moduleIntergration', 'personas']), char, chat);
+      } catch (e) { mods = []; }
+      const ss = (chat && chat.scriptstate && typeof chat.scriptstate === 'object') ? chat.scriptstate : {};
+      const opened = new Set(varOpenOf(env.chaId));
+      const groupCards = await groupMembersOf(char);
+      const vr = ssVarsClassify(ss, ssVarsBuildCtx([char].concat(groupCards), mods, state.settings.moduleOff || {}, opened));
+      state.varView = varReportOf(vr, env);
+    } catch (e) {
+      console.warn('[LD] 채팅 변수 목록을 읽지 못함', e);
+      state.varView = { err: true };
+    }
+  }
+
+  const VAR_WHY_LABEL = {
+    plugin: '알려진 플러그인 변수',
+    huge: '2만 자를 넘는 변수',
+    'small-over': '짧은 변수 합계를 넘음',
+  };
+
+  function varWhyLabel(s) {
+    if (s.why === 'unknown') return (String(s.name).indexOf('__') === 0 && s.len <= 100) ? '출처를 모르는 __ 변수' : '출처를 모르는 큰 변수';
+    return VAR_WHY_LABEL[s.why] || String(s.why || '');
+  }
+
+  // ==========================================================================
   // 컨텍스트 조립 + 토큰 안전장치
   // 최우선 보존: 디스크립션 · 글노덮 · 작가의 노트 · 페르소나 · 수동 체크(☑) 로어북 · 상시 활성(📌) 로어북 · 가장 최근 대화 2개
   // 절삭 순서 (초과 시): 채팅 변수 → 키워드 트리거(⚡) 로어북 → 장기기억 → 오래된 대화
@@ -1782,6 +2145,7 @@
       }
     } catch (e) { /* 폴백 */ }
 
+    const ctxModules = db ? activeModuleList(db, char, chat) : [];
     const cbsCtx = makeCbsContext(char, chat);
     const cbs = (t) => evalToggleCbs(String(t == null ? '' : t), cbsCtx);
     const scan = await scanIntegratedLorebooks(env, { char, chat, db });
@@ -1801,7 +2165,7 @@
     }
 
     const parts = [];
-    const pool = { log: [], mem: [], wl: [], kwlore: [], ss: [] };
+    const pool = { log: [], mem: [], wl: [], dusk: [], kwlore: [], ss: [] };
     const memIds = [];
     const logIds = [];
     const latestIds = [];
@@ -1863,7 +2227,9 @@
       parts.push('');
     }
 
-    // 예산 대상: 장기기억 (하이파메모리 + 위그로어, 3순위로 절삭)
+    // 예산 대상: 장기기억 (하이파메모리 · 위그로어 · 더스크, 3순위로 절삭)
+    // v1.1.0 장기기억 규칙: 위그로어 또는 더스크 기억이 실리면 하이파메모리 요약 칸을 걷어냄 (하이파만 있으면 그대로 읽음)
+    const hypaAt = parts.length;
     const summaries = chat && chat.hypaV3Data && Array.isArray(chat.hypaV3Data.summaries) ? chat.hypaV3Data.summaries : null;
     if (summaries && summaries.length) {
       parts.push('[STORY MEMORY (long-term summaries)]');
@@ -1876,6 +2242,7 @@
       parts.push({ note: 'mem' });
       parts.push('');
     }
+    const hypaEnd = parts.length;
 
     const wlUnits = await wygUnitsOf(chat);
     if (wlUnits.length) {
@@ -1888,19 +2255,39 @@
       parts.push('');
     }
 
-    // 예산 대상: 채팅 변수 (1순위로 가장 먼저 절삭)
-    const ss = chat && chat.scriptstate;
-    if (ss && typeof ss === 'object' && Object.keys(ss).length) {
-      const varLines = [];
-      for (const [k, v] of Object.entries(ss)) {
-        if (/^\$?npc-manager_/.test(k) || /^\$?__sr:/.test(k)) continue;
-        varLines.push('- ' + k + ' = ' + String(v));
+    const duskLines = (await duskSameChat(env)) ? await duskMemoryLines() : [];
+    if (duskLines.length) {
+      parts.push('[STORY MEMORY (Dusk Atelier memory block — the long-term memory the Dusk Atelier plugin prepared for the next reply in this chat)]');
+      for (const l of duskLines) {
+        parts.push({ slot: 'dusk', i: pool.dusk.length });
+        pool.dusk.push(l);
       }
-      if (varLines.length) {
+      parts.push({ note: 'dusk' });
+      parts.push('');
+    }
+
+    if (hypaEnd > hypaAt && (wlUnits.length || duskLines.length)) {
+      parts.splice(hypaAt, hypaEnd - hypaAt);
+      pool.mem.length = 0;
+      memIds.length = 0;
+    }
+
+    // 예산 대상: 채팅 변수 (v1.1.0 6단계 판정 + 그룹 채팅 참여 카드 합산 + 카드별 수동 포함, 1순위로 절삭)
+    const ss = chat && chat.scriptstate;
+    state.varReport = null;
+    if (ss && typeof ss === 'object' && Object.keys(ss).length) {
+      const openedNow = varOpenOf(env && env.chaId);
+      const groupCards = await groupMembersOf(char);
+      const vr = ssVarsClassify(
+        ss,
+        ssVarsBuildCtx([char].concat(groupCards), ctxModules, state.settings.moduleOff || {}, new Set(openedNow)),
+      );
+      state.varReport = varReportOf(vr, env);
+      if (vr.read.length) {
         parts.push('[SYSTEM STATE (chat variables)]');
-        for (const vl of varLines) {
+        for (const r of vr.read) {
           parts.push({ slot: 'ss', i: pool.ss.length });
-          pool.ss.push(vl);
+          pool.ss.push('- ' + r.key + ' = ' + r.val);
         }
         parts.push({ note: 'ss' });
         parts.push('');
@@ -1959,10 +2346,10 @@
     parts.push('</PRODUCTION_CONTEXT>');
 
     // 토큰 안전장치 적용
-    // 절삭 순서: 채팅 변수(ss) → 키워드 트리거 로어북(kwlore) → 장기기억(mem, wl) → 오래된 대화(log)
-    // 채움 순서(역순): 최근 대화(새것부터) → 장기기억(새것부터) → 키워드 트리거 로어북 → 채팅 변수
+    // 절삭 순서: 채팅 변수(ss) → 키워드 트리거 로어북(kwlore) → 장기기억(dusk, wl, mem) → 오래된 대화(log)
+    // 채움 순서(역순): 최근 대화(새것부터) → 장기기억(mem · wl 새것부터, dusk 앞쪽부터) → 키워드 트리거 로어북 → 채팅 변수
     const guardOn = !!state.settings.tokenGuard;
-    const keep = { log: [], mem: [], wl: [], kwlore: [], ss: [] };
+    const keep = { log: [], mem: [], wl: [], dusk: [], kwlore: [], ss: [] };
     for (const k of Object.keys(keep)) keep[k] = pool[k].map(() => !guardOn);
     const fwd = (n) => Array.from({ length: n }, (_, i) => i);
     const baseTokens = estTokens(parts.filter((p) => typeof p === 'string').join('\n'));
@@ -1987,8 +2374,13 @@
     if (guardOn) {
       fill('mem', fwd(pool.mem.length).reverse(), true, redundant);
       fill('wl', fwd(pool.wl.length).reverse(), true);
+      fill('dusk', fwd(pool.dusk.length), true);
       fill('kwlore', fwd(pool.kwlore.length), false);
       fill('ss', fwd(pool.ss.length), false);
+    }
+
+    if (state.varReport && Array.isArray(state.varReport.read)) {
+      state.varReport.read.forEach((r, i) => { r.cut = !keep.ss[i]; });
     }
 
     const cutCount = (k) => keep[k].filter((x, i) => !x && !(k === 'mem' && redundant[i])).length;
@@ -1996,6 +2388,7 @@
       kwlore: (n) => '(… ' + n + ' keyword-triggered lorebook entries omitted by token safety limit)',
       mem: (n) => '(… ' + n + ' older summaries omitted by token safety limit)',
       wl: (n) => '(… ' + n + ' older memory units omitted by token safety limit)',
+      dusk: (n) => '(… ' + n + ' lines of the Dusk Atelier memory block omitted by token safety limit)',
       ss: (n) => '(… ' + n + ' chat variables omitted by token safety limit)',
       log: (n) => '(… ' + n + ' older messages omitted by token safety limit)',
     };
@@ -2013,7 +2406,8 @@
       cutStats: {
         ss: cutCount('ss'),
         kwlore: cutCount('kwlore'),
-        mem: cutCount('mem') + cutCount('wl'),
+        mem: cutCount('mem') + cutCount('wl') + cutCount('dusk'),
+        dusk: cutCount('dusk'),
         log: cutCount('log'),
       },
     };
@@ -3290,6 +3684,7 @@
       state.loreItems = [];
       state.loreChecked = [];
       state.loreLoadedRoom = null;
+      state.varView = null;
       return;
     }
     const chat = await readRoomChat(env);
@@ -3310,10 +3705,13 @@
     state.pauseMode = pst.mode;
     state.guidelineText = await loadGuideline(env.room);
     state.loreChecked = await loadLorePick(env.room);
+    state.varView = null;
     await loadPresets();
     await writeLdActive(env.room, { turn: env.turns, plan: state.planData, guidelineText: state.guidelineText, paused: state.paused });
     if (state.tab === 'lore') {
       await refreshLoreTabData(env);
+    } else if (state.tab === 'vars') {
+      refreshVarView().then(() => { if (state.surface === 'popover' && state.tab === 'vars') render(); });
     }
   }
 
@@ -3322,7 +3720,7 @@
     state.env = env;
     state.roomSig = env ? (env.charIdx + ':' + env.chatIdx) : null;
     if (tab) {
-      if (tab !== 'settings') state.prevTab = tab;
+      if (tab !== 'settings' && tab !== 'vars') state.prevTab = tab;
       state.tab = tab;
     } else if (!env) {
       state.tab = 'settings';
@@ -3339,6 +3737,9 @@
       refreshModuleList().then(() => { if (state.surface === 'popover' && state.tab === 'settings') render(); });
       state.bundleInfo = undefined;
       refreshBundleInfo().then(() => { if (state.surface === 'popover' && state.tab === 'settings') render(); });
+    } else if (state.tab === 'vars') {
+      state.varView = null;
+      refreshVarView().then(() => { if (state.surface === 'popover' && state.tab === 'vars') render(); });
     }
     const first = !state.shown;
     if (first && typeof document !== 'undefined' && document.body) {
@@ -3906,11 +4307,21 @@
     .ldLoreScope { font-size: 10px; color: var(--ldSub); border: 1px solid var(--ldBorder); border-radius: 999px; padding: 0 5px; }
     .ldLoreSnip { font-size: 11px; color: var(--ldSub); line-height: 1.4; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 
-    /* 설정 화면 */
+    /* 설정 화면 & 채팅 변수 화면 */
     .ldSetSec { font-size: 12px; font-weight: 700; color: var(--ldAccentText); margin-top: 6px; padding-bottom: 2px; border-bottom: 1px solid var(--ldBorder); }
     .ldSetBlock { background: var(--ldCard); border: 1px solid var(--ldBorder); border-radius: 10px; padding: 8px 10px; display: flex; flex-direction: column; gap: 5px; }
+    .ldSetBlock code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 10.5px; background: var(--ldInput); border: 1px solid var(--ldBorder); border-radius: 4px; padding: 0 4px; }
     .ldSetRow { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; }
     .ldSetNote { font-size: 11px; color: var(--ldSub); line-height: 1.45; }
+    .ldSetList { margin: 2px 0 4px 16px; padding: 0; font-size: 11px; color: var(--ldSub); line-height: 1.5; display: flex; flex-direction: column; gap: 3px; }
+    .ldVarDetails { margin-top: 2px; border-top: 1px dashed var(--ldBorder); padding-top: 5px; }
+    .ldVarSummary { font-size: 11px; font-weight: 700; color: var(--ldAccentText); cursor: pointer; user-select: none; }
+    .ldVarRow { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; padding: 6px 0; border-top: 1px solid var(--ldBorder); }
+    .ldVarRow:first-child { border-top: 0; padding-top: 2px; }
+    .ldVarInfo { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+    .ldVarName { font-size: 12px; font-weight: 700; word-break: break-all; }
+    .ldVarMeta { font-size: 10.5px; color: var(--ldSub); line-height: 1.35; }
+    .ldVarHead { font-size: 10.5px; color: var(--ldSub); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; background: var(--ldInput); border-radius: 5px; padding: 2px 5px; word-break: break-all; margin-top: 2px; }
     .ldNum { width: 82px; border: 1px solid var(--ldBorder); border-radius: 7px; background: var(--ldInput); color: inherit; padding: 3px 6px; font-size: 12px; text-align: right; }
     .ldConfirm { border: 1px solid var(--ldAccentText); background: var(--ldAccentSoft); border-radius: 9px; padding: 8px; display: flex; flex-direction: column; gap: 6px; font-size: 11.5px; }
     .ldRow { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
@@ -3947,7 +4358,7 @@
 
   function headerHtml() {
     const dark = state.settings.theme === 'dark';
-    const inSettings = state.tab === 'settings';
+    const inSettings = state.tab === 'settings' || state.tab === 'vars';
     const env = state.env;
     const roomTxt = env ? env.roomLabel : '열린 채팅방 없음';
     const pinN = (state.loreChecked || []).length;
@@ -3975,6 +4386,13 @@
         + '<button class="ldBtn" data-action="settings-back">← 돌아가기</button>'
         + '<span class="ldSetBarTitle">설정</span>'
         + '<span class="ldSetSaved" id="ldSetSaved">' + savedTxt + '</span>'
+        + '</div>';
+    }
+    if (state.tab === 'vars') {
+      return '<div class="ldSetBar">'
+        + '<button class="ldBtn" data-action="vars-back">← 돌아가기</button>'
+        + '<span class="ldSetBarTitle">채팅 변수</span>'
+        + '<span class="ldSetSaved"></span>'
         + '</div>';
     }
     const tabBtn = (id, label) => '<button class="ldTab' + (state.tab === id ? ' ldActive' : '')
@@ -4303,11 +4721,92 @@
       + modRows
       + '</div>'
 
+      + '<div class="ldSetBlock">'
+      + '<div class="ldSetRow"><span style="font-size:12px;font-weight:600">채팅 변수</span>'
+      + '<button class="ldBtn" data-action="open-vars">보기</button></div>'
+      + '<div class="ldSetNote">참조에서 제외된 채팅 변수를 확인하고, 필요한 변수만 수동으로 포함할 수 있어요.</div>'
+      + '</div>'
+
       + '<div class="ldSetSec">플러그인 저장소에 넣어두기</div>'
       + '<div class="ldSetBlock">' + bundleHtml + '</div>'
 
       + '<div class="ldSetSec">데이터 청소</div>'
       + '<div class="ldSetBlock">' + cleanupHtml + '</div>';
+  }
+
+  function varsGuideHtml() {
+    return '<div class="ldSetBlock">'
+      + '<div class="ldSetNote"><strong>LD</strong>는 채팅 변수를 아래 기준으로 참조해요.</div>'
+      + '<ol class="ldSetList">'
+      + '<li>출처가 확인된 변수는 자동으로 참조해요. (현재 카드의 변수, 같은 제작자의 호환 모듈봇 · 카드 변수, 연동 표식이 있는 모듈의 변수, 수동 참조 포함 변수)</li>'
+      + '<li>출처가 확인되지 않은 변수는 짧은 값(100자 이하)만 참조해요.</li>'
+      + '<li>참조에서 제외된 변수는 아래 목록에서 확인할 수 있고, 필요하면 [참조 포함]을 눌러 수동으로 포함할 수 있어요.</li>'
+      + '</ol>'
+      + '<div class="ldSetNote"><strong>안전장치</strong></div>'
+      + '<ul class="ldSetList">'
+      + '<li>서사와 무관한 것으로 알려진 플러그인 변수(NPC Manager · socialrisu · 라이트보드 · GigaTrans · 유미 트랜스)는 처음부터 참조에서 제외해요.</li>'
+      + '<li>한 변수가 2만 자를 넘으면 자동으로 참조에서 제외해요. 다만 사용자가 직접 [참조 포함]을 누른 변수는 그대로 참조해요.</li>'
+      + '</ul>'
+      + '<details class="ldVarDetails">'
+      + '<summary class="ldVarSummary">모듈 제작자용 연동 방법</summary>'
+      + '<div class="ldSetNote" style="margin-top:5px">모듈 변수를 LD · AD가 자동으로 참조하게 하려면, 모듈 편집 → 트리거 스크립트의 Lua 칸 맨 윗줄에 <code>-- @ad-vars: 접두사_, 변수이름</code> 한 줄을 넣어 주세요.</div>'
+      + '<div class="ldSetNote">트리거가 비어 있는 모듈은 [Lua]를 누른 뒤 이 한 줄을 넣으면 돼요(전환 확인 창이 떠도 비어 있던 칸이라 기존 내용이 사라지지 않아요).</div>'
+      + '<div class="ldSetNote">블록 트리거를 쓰는 모듈은 Lua로 바꾸지 말고(바꾸면 블록 트리거가 사라져요), 트리거 스크립트에 주석 블록을 하나 추가해 같은 한 줄을 적어 주세요.</div>'
+      + '</details>'
+      + '</div>';
+  }
+
+  function varsTabHtml() {
+    const env = state.env;
+    const v = state.varView;
+    let body;
+    if (!env) {
+      body = '<div class="ldSetBlock"><div class="ldSetNote">채팅방을 연 상태에서 열면 이 채팅방의 채팅 변수가 보여요.</div></div>';
+    } else if (!v) {
+      body = '<div class="ldSetBlock"><div class="ldSetNote">채팅 변수를 읽는 중이에요.</div></div>';
+    } else if (v.err) {
+      body = '<div class="ldSetBlock"><div class="ldSetNote">채팅 변수를 읽지 못했어요. 채팅방을 다시 연 뒤 이 화면을 다시 열면 돼요.</div></div>';
+    } else {
+      const sk = v.skipped;
+      const sum = sk.reduce((a, s) => { a.len += s.len; a.tok += s.tok; return a; }, { len: 0, tok: 0 });
+      const lr = state.varReport;
+      const cutList = (lr && lr.room === env.room && Array.isArray(lr.read)) ? lr.read.filter((r) => r.cut) : [];
+      const opened = varOpenOf(env.chaId);
+      const here = new Set(v.read.map((r) => r.name).concat(sk.map((s) => s.name)));
+      body = '<div class="ldSetBlock">'
+        + '<div class="ldSetNote">이 채팅방의 변수 ' + fmtN(v.total) + '개 중 ' + fmtN(v.read.length) + '개를 참조 중이고, '
+        + fmtN(sk.length) + '개(총 ' + fmtN(sum.len) + '자 · 약 ' + fmtK(sum.tok) + '토큰)를 참조에서 제외했어요.</div>'
+        + (cutList.length
+          ? '<div class="ldSetNote">마지막 LD 호출 때 토큰 안전장치가 참조한 변수 가운데 ' + fmtN(cutList.length) + '개를 잘랐어요: ' + esc(cutList.map((r) => r.name).join(', ')) + '</div>'
+          : '')
+        + '</div>'
+        + '<div class="ldSetSec">참조 제외 변수 ' + fmtN(sk.length) + '개</div>'
+        + '<div class="ldSetBlock">'
+        + (sk.length
+          ? sk.map((s) => '<div class="ldVarRow">'
+            + '<div class="ldVarInfo">'
+            + '<div class="ldVarName">' + esc(s.name) + '</div>'
+            + '<div class="ldVarMeta">' + fmtN(s.len) + '자 · 약 ' + fmtK(s.tok) + '토큰 · ' + esc(varWhyLabel(s)) + '</div>'
+            + '<div class="ldVarHead">' + esc(s.head) + (s.len > 30 ? '…' : '') + '</div>'
+            + '</div>'
+            + '<button class="ldBtn" data-action="var-open" data-name="' + esc(s.name) + '">참조 포함</button>'
+            + '</div>').join('')
+          : '<div class="ldSetNote">참조에서 제외한 변수가 없어요.</div>')
+        + '</div>'
+        + '<div class="ldSetSec">수동 참조 포함 변수 ' + fmtN(opened.length) + '개</div>'
+        + '<div class="ldSetBlock">'
+        + (opened.length
+          ? opened.map((n) => '<div class="ldVarRow">'
+            + '<div class="ldVarInfo">'
+            + '<div class="ldVarName">' + esc(n) + '</div>'
+            + (here.has(n) ? '' : '<div class="ldVarMeta">이 채팅방에는 없음</div>')
+            + '</div>'
+            + '<button class="ldBtn" data-action="var-close" data-name="' + esc(n) + '">참조 제외</button>'
+            + '</div>').join('')
+          : '<div class="ldSetNote">수동으로 참조에 포함한 변수가 없어요. 한 번 포함한 변수는 카드별로 기억되어, 같은 카드의 다른 채팅방에서도 계속 참조해요.</div>')
+        + '</div>';
+    }
+    return varsGuideHtml() + body;
   }
 
   function footerHtml() {
@@ -4351,6 +4850,7 @@
     if (state.tab === 'plan') inner = planTabHtml();
     else if (state.tab === 'guideline') inner = guidelineTabHtml();
     else if (state.tab === 'lore') inner = loreTabHtml();
+    else if (state.tab === 'vars') inner = varsTabHtml();
     else inner = settingsTabHtml();
 
     const rootClass = state.geomFallback ? 'ldRoot' : 'ldRoot ldFloating';
@@ -4453,7 +4953,7 @@
       }
 
       if (onSettings() && action !== 'module-ref' && action !== 'cleanup-presets-chk') {
-        const leaving = action === 'close' || action === 'settings-back' || action === 'go-settings';
+        const leaving = action === 'close' || action === 'settings-back' || action === 'go-settings' || action === 'open-vars';
         await flushSetPending(leaving);
         if (leaving) dropSetDrafts();
       }
@@ -4468,7 +4968,7 @@
           render();
           break;
         case 'go-settings':
-          if (state.tab === 'settings') {
+          if (state.tab === 'settings' || state.tab === 'vars') {
             state.tab = state.prevTab || 'plan';
             if (state.tab === 'plan' && state.env && state.autoReadyRooms[state.env.room]) {
               delete state.autoReadyRooms[state.env.room];
@@ -4498,6 +4998,38 @@
           }
           render();
           break;
+        case 'open-vars':
+          state.varsFrom = state.tab === 'vars' ? (state.varsFrom || 'settings') : state.tab;
+          state.tab = 'vars';
+          state.varView = null;
+          render();
+          refreshVarView().then(() => { if (state.surface === 'popover' && state.tab === 'vars') render(); });
+          break;
+        case 'vars-back':
+          state.tab = state.varsFrom || 'settings';
+          render();
+          if (state.tab === 'settings') {
+            refreshModuleList().then(() => { if (onSettings()) render(); });
+          }
+          break;
+        case 'var-open': {
+          const vname = el.dataset.name;
+          if (!state.env || !vname) break;
+          await setVarOpen(state.env.chaId, vname, true);
+          await refreshVarView();
+          render();
+          toast('「' + vname + '」 변수를 참조에 포함했어요.');
+          break;
+        }
+        case 'var-close': {
+          const vname = el.dataset.name;
+          if (!state.env || !vname) break;
+          await setVarOpen(state.env.chaId, vname, false);
+          await refreshVarView();
+          render();
+          toast('「' + vname + '」 변수를 수동 참조에서 제외했어요.');
+          break;
+        }
         case 'tab-go': {
           const nextTab = el.dataset.tab;
           if (!nextTab || nextTab === state.tab) break;
@@ -5164,6 +5696,26 @@
         syncRerollSnapSelection,
         cancelPendingPlanGen,
         chatAnchorSig,
+        loreDormant,
+        stripNonStory,
+        duskMemoryLines,
+        duskSameChat,
+        ssVarsParseDecl,
+        ssVarsTriggerText,
+        ssVarsCardText,
+        ssVarsStateNames,
+        ssVarsHas,
+        ssVarsPiece,
+        ssVarsSourceOf,
+        ssVarsBuildCtx,
+        ssVarsClassify,
+        groupMembersOf,
+        varOpenOf,
+        setVarOpen,
+        refreshVarView,
+        varWhyLabel,
+        varsGuideHtml,
+        varsTabHtml,
       },
     };
   }

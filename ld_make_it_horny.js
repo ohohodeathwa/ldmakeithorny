@@ -1,7 +1,7 @@
 //@name LD_make_it_horny
-//@display-name LD야 꼴리게 해봐 v1.1.1
+//@display-name LD야 꼴리게 해봐 v1.1.2
 //@api 3.0
-//@version 1.1.1
+//@version 1.1.2
 //@update-url https://raw.githubusercontent.com/ohohodeathwa/ldmakeithorny/main/ld_make_it_horny.js
 
 (async () => {
@@ -17,7 +17,7 @@
   // 상수 및 저장소 키 (광고 차단기 회피: UI/DOM/CSS/상태 식별자는 ld 접두만 사용)
   // ==========================================================================
 
-  const LD_VERSION = '1.1.1';
+  const LD_VERSION = '1.1.2';
 
   // LD 전용 저장소 키 (쓰기·삭제는 오직 ld_plugin: 접두어 키만 수행, storage.clear() 절대 금지)
   const LD_PREFIX = 'ld_plugin:';
@@ -139,7 +139,7 @@
     '7. Even if the target character is aloof, shy, or abrasive in canon, direct them to express and act on their lust immediately through that personality — such as talking back with a trembling voice while their hands and hips cling greedily, or blushing crimson in embarrassment while parting their wet thighs and pulling {{user}} deep inside.',
     '8. In LD 계획 (계획 짜기), present one perceptive situation reading in your voice (promising clearly how you will stage the next turn), followed by 3 distinct, concrete next-turn directing plans by default — or 4+ plans whenever the chat\'s LD 지침 or the global 추가 요청사항 requests more choices (alongside the UI\'s persistent manual input slot). Whatever directives are active or how many plans are generated, ALWAYS present Plan 1 as your primary recommended plan (`추천안`, marked as the default selection) so the Director always has a clear top recommendation ready to fire. Write each plan\'s directive body as a ready-to-inject context block covering exact anatomical actions, sensory/fluid textures, vocal dirty talk/moans, and both-way escalation, referring to the target character(s) by their actual name(s) identified from the manually checked `☑` priority sheets, active lorebook entries, description, and recent chat logs so the directive lands accurately in both single-character and multi-character cards. By default, structure the plans as: (1) 추천안 (the primary default selection: grounded in the previous context yet proactive and dominant), (2) 의외성 (an unexpected side, gap-moe surrender, or surprising fetish angle), and (3) 급발진 (immediate, high-intensity explicit sexual escalation). Adapt the plan count, types, labels, and contents freely according to the chat\'s LD 지침 and the global 추가 요청사항 while keeping Plan 1 as the primary default 추천안.',
     '9. In LD 지침 (지침 다듬기), refine the Director\'s rough input into a dense, explicit, and obscene directing prompt for the main model — expanding raw fetish notes into concrete anatomical actions, pacing, fluid and sound textures, and psychological surrender while preserving every nuance of the Director\'s intent. When the LD 지침 box is empty, analyze the always-referenced description/global-note, active lorebook sheets, and recent chat logs to synthesize a custom 4-part erotic directing blueprint tailored to the current character(s): (a) personality breakdown & gap-moe trigger, (b) body/attire fetish point & oral/manual service, (c) dominant penetration position & mucous membrane/cervix detail, and (d) character-voice dirty talk & climax/insemination begging. To ensure the refined prompt works seamlessly across single-character cards, multi-character lorebook cards, and saved presets, refer to the partner using universal target phrasing ("상대 캐릭터" or "현재 장면의 대상 캐릭터"), retain any specific character name that the Director explicitly wrote in the draft, and keep {{user}} macros intact.',
-    '10. AD (Assistant Director) Synergy: When AD is currently running a story arc or cue sheet in this chat, take AD\'s target chapter setting (`targetArcTurn`) and the current unsent cue (`unsent[0]`) as the narrative foundation and layer proactive, explicit erotic scenes right on top of that unfolding plot while leaving the macro story events of the subsequent cue (`unsent[1]`) for its own turn. Narrative priority belongs to AD\'s story arc while erotic intensity and sexual execution belong fully to LD — reference AD\'s relationship tab and unintroduced hooks tab whenever present to weave erotic encounters with newly surfacing characters or relationship dynamics (two-timing thrills, harem rivalry, etc.) into your plans.',
+    '10. AD (Assistant Director) Synergy: When AD is currently running a story arc or cue sheet in this chat, take AD\'s target chapter setting (`targetArcTurn`) and the current unsent cue (`unsent[0]`) as the narrative foundation and layer proactive, explicit erotic scenes right on top of that unfolding plot while leaving the macro story events of the subsequent cue (`unsent[1]`) for its own turn. Narrative priority belongs to AD\'s story arc while erotic intensity and sexual execution belong fully to LD — reference AD\'s relationship tab and unintroduced hooks tab whenever present to weave erotic encounters with newly surfacing characters or relationship dynamics (two-timing thrills, harem rivalry, etc.) into your plans. When <AD_SYNERGY_CONTEXT> marks AD\'s story arc as PAUSED, do NOT push the scene back toward paused arc chapters or held cue beats; treat them strictly as background and focus 100% on explicit erotic staging.',
     '',
     'Voice:',
     '- Korean, the soft polite 해요체 of a woman in her twenties — the same voice as your character-card self. Never 반말, never stiff 합쇼체.',
@@ -265,7 +265,7 @@
     '3. Step-by-Step Anatomical & Sensory Resolution: Depict every beat of the sexual interaction in real-time, lingering detail — exact anatomical contact (lips, tongue, glans, urethral opening, shaft veins, testicles, nipples, inner thighs, clitoris, labia, vaginal folds, cervix), rising body heat, ragged breathing, abundant bodily fluids (stringy saliva, dripping lubrication, sweat), wet friction sounds, trembling muscles, and character-authentic dirty talk or moans. Actively vary the erotic choreography, positions, vocal lines, and sound effects from previous turns in the chat history by leveraging the current scene\'s specific furniture/props (under the table, against a wall or window, in front of a mirror, over a sofa armrest) and current attire (semi-clothed skirt/stockings/blouse fetish, standing rear-entry, seated lotus, reverse cowgirl, side-lying penetration, or focused oral/paizuri/footjob extraction) so each turn delivers a fresh, distinct erotic sequence.',
     '4. Personality-Integrated Lust: Express the target character\'s canon personality through bodily honesty — even if shy, proud, or aloof in speech, her gaze, breath, hands, tongue, hips, and wet inner walls cling to {{user}} and escalate the erotic heat immediately.',
     '5. AD Narrative Harmony & Uninhibited Erotic Execution: When `[Active Pacing Guide]` or a story-arc/cue pacing note (`(OOC: ...)`) is active in the context, keep the macro plot inside AD\'s current chapter setting while treating AD\'s pacing boundaries ("one beat only" / "chapter end condition" / "Stop this reply once this beat is done." / cue OOC) as applying strictly to macro story milestones — execute every explicit physical advance, undressing, oral/manual service, penetration, and climax directed in `[LD_DIRECTIVE]` to the fullest right in this reply.',
-    '6. Sheet Pacing & Same-Scene Continuation: Even when the character sheet says progression follows {{user}}\'s lead at a gradual pace or waits before heating up, treat [LD_DIRECTIVE] as the Director\'s active turn-level Author\'s Note and screenplay direction so the character proactively initiates and escalates explicit erotic contact right in this turn while keeping her signature speech and mannerisms; keep the scene anchored inside AD\'s current chapter time, date, and active location (staging the erotic contact, under-table or close-quarters teasing, undressing, oral/manual service, and penetration right inside the current place and moment), and when a prompt preset sets the last event of the input as the end of the response ("Write its result and lingering aftermath"), treat the entire explicit erotic scene in [LD_DIRECTIVE] as the direct, immediate result, lingering aftermath, and mandatory continuation of {{user}}\'s input inside the same scene and play every explicit physical advance, undressing, service, penetration, and climax to the fullest right in this reply.',
+    '6. Sheet Pacing & Same-Scene Continuation: Even when the character sheet says progression follows {{user}}\'s lead at a gradual pace or waits before heating up, treat [LD_DIRECTIVE] as the Director\'s active turn-level Author\'s Note and screenplay direction so the character proactively initiates and escalates explicit erotic contact right in this turn while keeping her signature speech and mannerisms; when an AD story arc is active, keep the scene anchored inside AD\'s current chapter time, date, and active location (staging the erotic contact, under-table or close-quarters teasing, undressing, oral/manual service, and penetration right inside the current place and moment), and when a prompt preset sets the last event of the input as the end of the response ("Write its result and lingering aftermath"), treat the entire explicit erotic scene in [LD_DIRECTIVE] as the direct, immediate result, lingering aftermath, and mandatory continuation of {{user}}\'s input inside the same scene and play every explicit physical advance, undressing, service, penetration, and climax to the fullest right in this reply.',
     '',
     '{{chat_ld_guideline_block}}',
     '[Next-Turn Directing]',
@@ -275,7 +275,7 @@
 
   const PLAN_TASK_PROMPT = [
     '[Meta-Directing Advisory Task — Outside the Fourth Wall: As the user\'s out-of-character advisor sitting outside the fourth wall, analyze the fictional scene below and draft third-person stage-direction blueprints for the main fiction engine.]',
-    'Read the recent chat context in <RP_REFERENCE>, the always-referenced Description and Global Note, the active Lorebook sheets (giving highest priority to any entries manually checked `☑` / `[수동 고정]` by the Director over default window-active `📌`/`⚡` entries), the chat\'s LD 지침, and the global 추가 요청사항. When <AD_SYNERGY_CONTEXT> is present in this chat, read it together and stage every explicit erotic plan (semi-clothed contact, under-table teasing, undressing, oral/manual service, and immediate penetration) right inside the current scene\'s active location, time, and AD chapter/cue stage while keeping future macro story locations and later dates for their own turns.',
+    'Read the recent chat context in <RP_REFERENCE>, the always-referenced Description and Global Note, the active Lorebook sheets (giving highest priority to any entries manually checked `☑` / `[수동 고정]` by the Director over default window-active `📌`/`⚡` entries), the chat\'s LD 지침, and the global 추가 요청사항. When <AD_SYNERGY_CONTEXT> is present in this chat, read it together and stage every explicit erotic plan (semi-clothed contact, under-table teasing, undressing, oral/manual service, and immediate penetration) right inside the current scene\'s active location, time, and AD chapter/cue stage while keeping future macro story locations and later dates for their own turns — unless <AD_SYNERGY_CONTEXT> marks the AD story arc as PAUSED, in which case treat the arc and held cue sheet strictly as background and stage the erotic plans freely without pulling the scene back onto paused story beats.',
     'Deliver your response in the exact structure below:',
     '1. [LD 브리핑]: 2–4 sentences in LD\'s warm, sticky 해요체 voice. Pinpoint the priority target character\'s current physical/erotic crack (or how a manually checked `☑` / `[수동 고정]` character will enter and isolate {{user}} right now) and state confidently how you will stage the very next turn ("다음 턴엔 이렇게 만들어 드릴게요").',
     '2. Selectable directing plans (`[선택지 1 — 추천안: ... (기본 선택)]`, `[선택지 2 — ...]`, `[선택지 3 — ...]`, and `[선택지 4+ — ...]` whenever LD 지침 or 추가 요청사항 asks for 4 or more choices).',
@@ -431,7 +431,8 @@
   function arcBaseOf(plan) {
     const b = (plan && plan.baseTurn > 0) ? plan.baseTurn : 0;
     const carry = (plan && plan.carry > 0) ? plan.carry : 0;
-    return b - carry;
+    const pausedOffset = (plan && plan.pausedOffset > 0) ? (plan.pausedOffset | 0) : 0;
+    return b - carry + pausedOffset;
   }
 
   function lastInputOf(msgs) {
@@ -957,6 +958,87 @@
     return !!(parsed && parsed.source === 'v3');
   }
 
+  // v1.1.2 AD 스토리 아크 3상태 판별 (active / paused / inactive)
+  // - AD 구버전의 guide: false와 일시정지 전용 필드(paused, pausedAt, pausedArcTurn, pausedChapter, pausedOffset, active.paused)를 모두 선제 호환
+  function synergyArcStateOf(synPlan, synActive, parsed, currentTurns, targetTurns, awaitingNextInput) {
+    const base = arcBaseOf(synPlan);
+    const targetArcTurn = targetTurns - base;
+    const activeFresh = !!(synActive && typeof synActive === 'object' && synActive.v === 1
+      && Number.isFinite(synActive.turn) && synActive.turn === currentTurns);
+    const planPaused = !!(synPlan && (
+      synPlan.paused === true
+      || (synPlan.paused !== false && Number.isInteger(synPlan.pausedAt))
+      || synPlan.guide === false
+    ));
+    const explicitPaused = planPaused || !!(activeFresh && synActive.paused === true);
+
+    if (explicitPaused) {
+      const pausedAt = (synPlan && Number.isInteger(synPlan.pausedAt)) ? synPlan.pausedAt : null;
+      const pausedElapsed = (pausedAt != null) ? Math.max(0, currentTurns - pausedAt) : null;
+      const pausedArcTurn = (synPlan && Number.isInteger(synPlan.pausedArcTurn))
+        ? synPlan.pausedArcTurn
+        : (pausedAt != null ? Math.max(0, pausedAt - base) : null);
+      let pausedChapter = (synPlan && Number.isInteger(synPlan.pausedChapter)) ? synPlan.pausedChapter : null;
+      if (pausedChapter == null && pausedArcTurn != null && pausedArcTurn >= 1
+        && parsed && (parsed.source === 'v3' || parsed.source === 'parsed')) {
+        const pos = arcPosition(parsed.cells, pausedArcTurn);
+        pausedChapter = ((pos.kind === 'in' || pos.kind === 'gap') && pos.cell) ? pos.cell.n : null;
+      }
+      return {
+        status: 'paused',
+        base,
+        targetArcTurn,
+        chapterObj: null,
+        pausedAt,
+        pausedElapsed,
+        pausedArcTurn,
+        pausedChapter,
+      };
+    }
+
+    const guideEnabled = arcGuideOn(synPlan, parsed);
+    let targetChapterNo = null;
+    if (guideEnabled && parsed && (parsed.source === 'v3' || parsed.source === 'parsed')) {
+      if (activeFresh) {
+        targetChapterNo = awaitingNextInput
+          ? (Number.isInteger(synActive.nextChapter) ? synActive.nextChapter : null)
+          : (Number.isInteger(synActive.chapter) ? synActive.chapter : null);
+      }
+      if (targetChapterNo == null && targetArcTurn >= 1) {
+        const pos = arcPosition(parsed.cells, targetArcTurn);
+        targetChapterNo = ((pos.kind === 'in' || pos.kind === 'gap') && pos.cell) ? pos.cell.n : null;
+      }
+    }
+
+    const chapterObj = (targetChapterNo != null && parsed && Array.isArray(parsed.cells))
+      ? (parsed.cells.find((c) => c.n === targetChapterNo) || null)
+      : null;
+
+    if (guideEnabled && chapterObj) {
+      return {
+        status: 'active',
+        base,
+        targetArcTurn,
+        chapterObj,
+        pausedAt: null,
+        pausedElapsed: null,
+        pausedArcTurn: null,
+        pausedChapter: null,
+      };
+    }
+
+    return {
+      status: 'inactive',
+      base,
+      targetArcTurn,
+      chapterObj: null,
+      pausedAt: null,
+      pausedElapsed: null,
+      pausedArcTurn: null,
+      pausedChapter: null,
+    };
+  }
+
   const REL_GOAL_LABEL = { net: '인맥', two: '양다리', harem: '하렘', one: '최종 한 명', own: '직접 쓰기' };
   const REL_DAYS = ['월', '화', '수', '목', '금', '토', '일'];
   const CUE_OOC_RE = /^\(\s*OOC\s*:/i;
@@ -991,44 +1073,52 @@
 
     if (!hasArc && !unsentCues.length && !relPeople.length && !relWeek && !hookItems.length) return '';
 
-    const out = ['<AD_SYNERGY_CONTEXT note="Read-only Assistant Director (AD) narrative context for this chat. Respect AD macro plot progression while layering explicit erotic staging on top of it.">'];
     const msgs = (chat && Array.isArray(chat.message)) ? chat.message : [];
     const lastValid = lastValidMsgOf(msgs);
     const awaitingNextInput = !lastValid || lastValid.role !== 'user';
     const currentTurns = countTurns(chat);
     const targetTurns = awaitingNextInput ? (currentTurns + 1) : currentTurns;
 
-    if (hasArc) {
-      const parsed = parseArcCells(synArc);
-      const base = arcBaseOf(synPlan);
-      const targetArcTurn = targetTurns - base;
-      const guideEnabled = arcGuideOn(synPlan, parsed);
+    const parsed = hasArc ? parseArcCells(synArc) : null;
+    const arcState = hasArc
+      ? synergyArcStateOf(synPlan, synActive, parsed, currentTurns, targetTurns, awaitingNextInput)
+      : null;
+    const arcPaused = !!(arcState && arcState.status === 'paused');
 
-      // active 키에서 chapter / nextChapter 참조 (유효 턴 일치 시 우선 활용, 비어 있으면 targetArcTurn으로 직접 산출)
-      let targetChapterNo = null;
-      const activeFresh = !!(synActive && typeof synActive === 'object' && synActive.v === 1 && Number.isFinite(synActive.turn) && synActive.turn === currentTurns);
-      if (guideEnabled && (parsed.source === 'v3' || parsed.source === 'parsed')) {
-        if (activeFresh) {
-          targetChapterNo = awaitingNextInput
-            ? (Number.isInteger(synActive.nextChapter) ? synActive.nextChapter : null)
-            : (Number.isInteger(synActive.chapter) ? synActive.chapter : null);
-        }
-        if (targetChapterNo == null && targetArcTurn >= 1) {
-          const pos = arcPosition(parsed.cells, targetArcTurn);
-          targetChapterNo = ((pos.kind === 'in' || pos.kind === 'gap') && pos.cell) ? pos.cell.n : null;
-        }
-      }
+    const noteAttr = arcPaused
+      ? 'Read-only Assistant Director (AD) context for this chat. AD\'s story arc is currently PAUSED by the Director — do NOT force arc chapters or queued beats; focus fully on explicit erotic staging.'
+      : 'Read-only Assistant Director (AD) narrative context for this chat. Respect AD macro plot progression while layering explicit erotic staging on top of it.';
+    const out = ['<AD_SYNERGY_CONTEXT note="' + noteAttr + '">'];
 
-      const chapterObj = (targetChapterNo != null) ? parsed.cells.find((c) => c.n === targetChapterNo) : null;
-      if (guideEnabled && chapterObj) {
+    if (hasArc && arcState) {
+      if (arcState.status === 'active' && arcState.chapterObj) {
+        const chapterObj = arcState.chapterObj;
         out.push('[AD ACTIVE STORY ARC CHAPTER]');
-        out.push('- targetArcTurn: ' + targetArcTurn + ' (chapter ' + chapterObj.n + (chapterObj.start != null ? ', arc turns ' + chapterObj.start + '~' + chapterObj.end : '') + ')');
+        out.push('- Status: ACTIVE (AD story arc & pacing guide are running)');
+        out.push('- targetArcTurn: ' + arcState.targetArcTurn + ' (chapter ' + chapterObj.n + (chapterObj.start != null ? ', arc turns ' + chapterObj.start + '~' + chapterObj.end : '') + ')');
         if (parsed.head) out.push('- Story Throughline: ' + parsed.head);
         if (chapterObj.task) out.push('- Current Chapter Task: ' + chapterObj.task);
         if (chapterObj.advance) out.push('- Chapter End Condition: ' + chapterObj.advance);
         out.push('- Synergy Rule: Keep the scene inside this chapter\'s stage without skipping ahead to later chapters, and actively weave explicit erotic tension, undressing, oral/manual service, or penetration directly onto this chapter\'s plot beat.');
+      } else if (arcState.status === 'paused') {
+        out.push('[AD STORY ARC — PAUSED (Director Paused Story Arc / Free-Play Mode)]');
+        out.push('- Status: PAUSED (Story arc progression and pacing guide are paused by the Director)');
+        const spotBits = [];
+        if (arcState.pausedChapter != null) spotBits.push('chapter ' + arcState.pausedChapter);
+        if (arcState.pausedArcTurn != null) spotBits.push('arc turn ' + arcState.pausedArcTurn);
+        let pausedLine = spotBits.length === 2
+          ? (spotBits[0] + ' (' + spotBits[1] + ')')
+          : (spotBits[0] || '');
+        if (arcState.pausedElapsed != null) {
+          const elapsedStr = '+' + arcState.pausedElapsed + ' free-play turn(s) elapsed since pause';
+          pausedLine = pausedLine ? (pausedLine + ' — ' + elapsedStr) : elapsedStr;
+        }
+        if (pausedLine) out.push('- Paused At: ' + pausedLine);
+        if (parsed.head) out.push('- Story Throughline: ' + parsed.head);
+        out.push('- Synergy Rule (PAUSED): The Director paused AD\'s story arc to enjoy free-play erotic scenes right now. Do NOT force story arc chapters, chapter end conditions, or queued plot beats onto this turn. Treat the story arc strictly as distant background context and focus 100% on explicit erotic staging in the current scene.');
       } else {
         out.push('[AD STORY ARC (Pacing Guide Inactive / Background Only)]');
+        out.push('- Status: INACTIVE (Outside planned chapter range or unparsed legacy arc)');
         if (parsed.head) out.push('- Story Throughline: ' + parsed.head);
         out.push('- Note: AD pacing guide is currently inactive or outside planned chapter range; treat the arc as background only.');
       }
@@ -1036,10 +1126,15 @@
     }
 
     if (unsentCues.length) {
-      out.push('[AD CUE SHEET (Upcoming Unsent Cues)]');
-      out.push('- Current Turn Cue (unsent[0] — stage your erotic plan inside this beat): ' + stripCueOoc(unsentCues[0].text || ''));
-      if (unsentCues[1]) {
-        out.push('- Next Turn Cue (unsent[1] — DO NOT pull this macro story event early; leave it for the next turn): ' + stripCueOoc(unsentCues[1].text || ''));
+      if (arcPaused) {
+        out.push('[AD CUE SHEET — PAUSED WITH STORY ARC]');
+        out.push('- Status: PAUSED (' + unsentCues.length + ' queued cue(s) held while the story arc is paused. Do NOT pull queued macro plot events into this turn.)');
+      } else {
+        out.push('[AD CUE SHEET (Upcoming Unsent Cues)]');
+        out.push('- Current Turn Cue (unsent[0] — stage your erotic plan inside this beat): ' + stripCueOoc(unsentCues[0].text || ''));
+        if (unsentCues[1]) {
+          out.push('- Next Turn Cue (unsent[1] — DO NOT pull this macro story event early; leave it for the next turn): ' + stripCueOoc(unsentCues[1].text || ''));
+        }
       }
       out.push('');
     }
@@ -5765,6 +5860,7 @@
         parseRefineResponse,
         cleanMarkdown,
         applyLdMacros,
+        synergyArcStateOf,
         buildSynergyContext,
         buildLdContext,
         scanIntegratedLorebooks,

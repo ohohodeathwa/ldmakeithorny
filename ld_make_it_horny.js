@@ -1,7 +1,7 @@
 //@name LD_make_it_horny
-//@display-name LD야 꼴리게 해봐 v1.1.2
+//@display-name LD야 꼴리게 해봐 v1.1.3
 //@api 3.0
-//@version 1.1.2
+//@version 1.1.3
 //@update-url https://raw.githubusercontent.com/ohohodeathwa/ldmakeithorny/main/ld_make_it_horny.js
 
 (async () => {
@@ -17,7 +17,7 @@
   // 상수 및 저장소 키 (광고 차단기 회피: UI/DOM/CSS/상태 식별자는 ld 접두만 사용)
   // ==========================================================================
 
-  const LD_VERSION = '1.1.2';
+  const LD_VERSION = '1.1.3';
 
   // LD 전용 저장소 키 (쓰기·삭제는 오직 ld_plugin: 접두어 키만 수행, storage.clear() 절대 금지)
   const LD_PREFIX = 'ld_plugin:';
@@ -3068,6 +3068,11 @@
       && m.content.includes(LD_DIRECTIVE_OPEN_LINE) && m.content.includes(LD_DIRECTIVE_TAIL));
   }
 
+  function isPacingGuideBlock(m) {
+    return !!(m && m.role === 'system' && typeof m.content === 'string'
+      && /^\s*\[Active Pacing Guide\]\r?\n/.test(m.content));
+  }
+
   function isAssistantRole(m) {
     return !!(m && (m.role === 'assistant' || m.role === 'char'));
   }
@@ -3141,13 +3146,22 @@
     }
     if (userIdx < 0) return formated;
 
-    // 2) AD의 [Active Pacing Guide]가 이미 들어 있는 경우:
-    //    - 일반 환경(AD 가이드가 실제 유저 인풋 앞이나 이어쓰기 위치): AD 가이드 바로 뒤에 나란히 배치
-    //    - 디오포 환경에서 AD 가이드가 실제 유저 인풋 뒤 · [This Turn's Check] 바로 앞에 꽂혀 있다면(tailUserIdx > guideIdx && isDopCheckBlock && userIdx < guideIdx),
+    // 2) AD의 [Active Pacing Guide]가 실제 유저 인풋 뒤쪽에 들어 있는 경우(guideIdx > userIdx):
+    //    - 앞쪽 시스템 영역(프리셋 예시 문구 · 정적 시스템 블록 · 과거 턴 AD 가이드 등 guideIdx <= userIdx)으로는 절대 진입하지 않아 프롬프트 캐시를 보호
+    //    - 디오포 환경에서 AD 가이드가 실제 유저 인풋 뒤 · [This Turn's Check] 바로 앞에 꽂혀 있다면(tailUserIdx > guideIdx && isDopCheckBlock),
     //      요청 복사본에서 AD 가이드를 실제 유저 인풋 바로 앞(userIdx)으로 함께 옮기고 그 바로 뒤에 [LD_DIRECTIVE]를 나란히 배치
-    const guideIdx = out.findIndex((m) => m && m.role === 'system' && typeof m.content === 'string' && m.content.includes('[Active Pacing Guide]'));
-    if (guideIdx >= 0) {
-      const dopTailAfterGuide = tailUserIdx > guideIdx && isDopCheckBlock(out[tailUserIdx]) && userIdx < guideIdx;
+    //    - 그 외 guideIdx > userIdx인 경우에는 AD 가이드 바로 뒤에 나란히 배치
+    //    - 일반 프리셋에서 AD 가이드가 이미 최후미 유저 바로 앞(guideIdx === userIdx - 1)에 있거나 AD 가이드가 없는 경우에도
+    //      최후미 userIdx 위치에 삽입되어 자연스럽게 AD → LD → user 순으로 정렬됨
+    let guideIdx = -1;
+    for (let k = out.length - 1; k >= 0; k--) {
+      if (isPacingGuideBlock(out[k])) {
+        guideIdx = k;
+        break;
+      }
+    }
+    if (guideIdx > userIdx) {
+      const dopTailAfterGuide = tailUserIdx > guideIdx && isDopCheckBlock(out[tailUserIdx]);
       if (dopTailAfterGuide) {
         const [guideMsg] = out.splice(guideIdx, 1);
         out.splice(userIdx, 0, guideMsg, { role: 'system', content: block });
